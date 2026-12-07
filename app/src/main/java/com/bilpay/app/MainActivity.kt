@@ -1179,17 +1179,10 @@ class MainActivity : Activity() {
         val brandStack = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
         }
-        val brandMark = TextView(this).apply {
-            text = "B"
-            textSize = 23f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setTextColor(red)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.WHITE)
-                setStroke(dp(1), Color.rgb(235, 235, 235))
-            }
+        val brandMark = ImageView(this).apply {
+            setImageResource(R.drawable.ic_bilpay_foreground)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "BPay-এর সবুজ ও লাল লোগো"
             elevation = dp(2).toFloat()
         }
         brandStack.addView(brandMark, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP or Gravity.START))
