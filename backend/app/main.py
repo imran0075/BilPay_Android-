@@ -419,6 +419,63 @@ def ensure_internal_wallet(db: Session, user: User) -> InternalWalletAccount:
         return wallet
 
 
+@app.post("/api/v1/admin/internal-wallet/grant")
+def admin_internal_wallet_grant(
+    payload: SandboxGrantRequest,
+    admin: User = Depends(admin_user),
+    db: Session = Depends(get_db)
+):
+    """Admin-only, non-redeemable test credit to the authenticated admin's own Internal Wallet."""
+    sandbox_enabled()
+    wallet = ensure_internal_wallet(db, admin)
+    txid = "BPI-TEST-" + uuid.uuid4().hex[:20].upper()
+    with db.begin():
+        locked_wallet = db.scalar(
+            select(InternalWalletAccount)
+            .where(InternalWalletAccount.wallet_id == wallet.wallet_id)
+            .with_for_update()
+        )
+        if locked_wallet is None or locked_wallet.status != "ACTIVE":
+            raise HTTPException(status_code=409, detail="Internal Wallet সক্রিয় পাওয়া যায়নি।")
+        db.add(InternalWalletTransfer(
+            transaction_id=txid,
+            idempotency_key="ADMIN-CREDIT-" + uuid.uuid4().hex,
+            sender_wallet_id=locked_wallet.wallet_id,
+            recipient_wallet_id=locked_wallet.wallet_id,
+            amount=payload.amount,
+            fee=Decimal("0.00"),
+            status="ADMIN_TEST_CREDIT"
+        ))
+        db.flush()
+        db.add(InternalWalletLedgerEntry(
+            entry_id=uuid.uuid4().hex,
+            transaction_id=txid,
+            wallet_id=locked_wallet.wallet_id,
+            entry_type="CREDIT",
+            amount=payload.amount,
+            currency="BDT"
+        ))
+        db.add(AdminAuditLog(
+            admin_user_id=admin.id,
+            action="internal_wallet_test_credit",
+            target=locked_wallet.wallet_id,
+            details=f"{payload.amount} BDT non-redeemable test credit; no real funds"
+        ))
+    new_balance = internal_wallet_balance(db, wallet.wallet_id)
+    return {
+        "ok": True,
+        "transaction_id": txid,
+        "wallet_id": wallet.wallet_id,
+        "amount": str(payload.amount),
+        "balance": str(new_balance),
+        "currency": "BDT",
+        "mode": "INTERNAL_ONLY",
+        "real_money": False,
+        "redeemable": False,
+        "message": "শুধু পরীক্ষামূলক ব্যালেন্স যোগ হয়েছে; এটি বাস্তব বা উত্তোলনযোগ্য টাকা নয়।"
+    }
+
+
 def sandbox_enabled():
     if os.getenv("BILPAY_SANDBOX_LEDGER_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
         raise HTTPException(status_code=503, detail={"code":"SANDBOX_DISABLED","message":"Sandbox wallet এখনো চালু করা হয়নি।"})
@@ -637,7 +694,7 @@ def internal_wallet_transactions(user: User = Depends(current_user), db: Session
     ).order_by(InternalWalletTransfer.created_at.desc()).limit(limit)).all()
     return {"items": [{
         "transaction_id": row.transaction_id,
-        "direction": "DEBIT" if row.sender_wallet_id == wallet.wallet_id else "CREDIT",
+        "direction": "CREDIT" if row.status == "ADMIN_TEST_CREDIT" else ("DEBIT" if row.sender_wallet_id == wallet.wallet_id else "CREDIT"),
         "amount": str(row.amount),
         "fee": str(row.fee),
         "status": row.status,
