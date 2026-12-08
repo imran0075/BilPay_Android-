@@ -99,6 +99,43 @@ class SandboxTransfer(Base):
     mode: Mapped[str] = mapped_column(String(20), default="SANDBOX")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
+class InternalWalletAccount(Base):
+    __tablename__ = "internal_wallet_accounts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    wallet_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), unique=True, index=True)
+    currency: Mapped[str] = mapped_column(String(3), default="BDT")
+    status: Mapped[str] = mapped_column(String(16), default="ACTIVE")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class InternalWalletTransfer(Base):
+    __tablename__ = "internal_wallet_transfers"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    transaction_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    sender_wallet_id: Mapped[str] = mapped_column(ForeignKey("internal_wallet_accounts.wallet_id"), index=True)
+    recipient_wallet_id: Mapped[str] = mapped_column(ForeignKey("internal_wallet_accounts.wallet_id"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"))
+    status: Mapped[str] = mapped_column(String(20), default="POSTED")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class InternalWalletLedgerEntry(Base):
+    __tablename__ = "internal_wallet_ledger_entries"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("internal_wallet_transfers.transaction_id"), index=True)
+    wallet_id: Mapped[str] = mapped_column(ForeignKey("internal_wallet_accounts.wallet_id"), index=True)
+    entry_type: Mapped[str] = mapped_column(String(10))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="BDT")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+
+
 class AdminAuditLog(Base):
     __tablename__ = "admin_audit_logs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -224,6 +261,12 @@ class PaymentIntentRequest(BaseModel):
 class SandboxGrantRequest(BaseModel):
     # Admin-only sandbox top-up. A single credit may be at most BDT 1,000,000.
     amount: Decimal = Field(gt=0, le=Decimal("1000000"), max_digits=12, decimal_places=2)
+class InternalWalletTransferRequest(BaseModel):
+    recipient_phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    amount: Decimal = Field(gt=0, le=Decimal("500000"), max_digits=12, decimal_places=2)
+
+
+
 class SandboxTransferRequest(BaseModel):
     recipient_phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     amount: Decimal = Field(gt=0, le=Decimal("10000"), max_digits=7, decimal_places=2)
@@ -334,6 +377,273 @@ def change_password(payload: PasswordChangeRequest, user: User = Depends(current
     user.password_hash = password_hasher.hash(payload.new_password)
     db.commit()
     return {"ok": True, "message": "পাসওয়ার্ড পরিবর্তন হয়েছে। নিরাপত্তার জন্য আবার লগইন করুন।"}
+
+
+def internal_wallet_transfers_enabled():
+    return os.getenv("BILPAY_INTERNAL_WALLET_TRANSFERS_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def internal_wallet_balance(db: Session, wallet_id: str) -> Decimal:
+    credits = db.scalar(select(func.coalesce(func.sum(InternalWalletLedgerEntry.amount), 0)).where(
+        InternalWalletLedgerEntry.wallet_id == wallet_id,
+        InternalWalletLedgerEntry.entry_type == "CREDIT"
+    ))
+    debits = db.scalar(select(func.coalesce(func.sum(InternalWalletLedgerEntry.amount), 0)).where(
+        InternalWalletLedgerEntry.wallet_id == wallet_id,
+        InternalWalletLedgerEntry.entry_type == "DEBIT"
+    ))
+    balance = Decimal(str(credits or 0)) - Decimal(str(debits or 0))
+    return balance.quantize(Decimal("0.01"))
+
+
+def ensure_internal_wallet(db: Session, user: User) -> InternalWalletAccount:
+    wallet = db.scalar(select(InternalWalletAccount).where(InternalWalletAccount.user_id == user.id))
+    if wallet is not None:
+        return wallet
+    wallet = InternalWalletAccount(
+        wallet_id="BPW-" + uuid.uuid4().hex[:20].upper(),
+        user_id=user.id,
+        currency="BDT",
+        status="ACTIVE"
+    )
+    db.add(wallet)
+    try:
+        db.commit()
+        db.refresh(wallet)
+        return wallet
+    except Exception:
+        db.rollback()
+        wallet = db.scalar(select(InternalWalletAccount).where(InternalWalletAccount.user_id == user.id))
+        if wallet is None:
+            raise
+        return wallet
+
+
+def sandbox_enabled():
+    if os.getenv("BILPAY_SANDBOX_LEDGER_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise HTTPException(status_code=503, detail={"code":"SANDBOX_DISABLED","message":"Sandbox wallet এখনো চালু করা হয়নি।"})
+
+class ServiceVisibilityRequest(BaseModel):
+    visible: bool
+
+@app.get("/")
+def root():
+    return {"name":"BilPay API","version":app.version,"status":"ready","account_registration_enabled":True,"wallet_enabled":False,"live_transactions_enabled":False}
+@app.get("/health")
+def health():
+    return {"ok":True,"service":"bilpay-api"}
+@app.get("/api/v1/status")
+def status():
+    return {"name":"BilPay","api_version":app.version,"status":"operational","account_registration_enabled":True,"wallet_enabled":False,"live_transactions_enabled":False,"database_enabled":True,"provider_integrations":{p["id"]:p["status"] for p in PROVIDERS},"message":"অ্যাকাউন্ট সেবা চালু আছে। বাস্তব ওয়ালেট ও পেমেন্ট চালুর আগে অনুমোদিত লেজার এবং পার্টনার API সংযোগ প্রয়োজন।"}
+@app.get("/api/v1/services")
+def services(db: Session = Depends(get_db)):
+    configs = {x.service_id: x.visible for x in db.scalars(select(ServiceConfig)).all()}
+    items = [{**item, "visible": configs.get(item["id"], True), "enabled": False} for item in SERVICES]
+    return {"items": items, "live_transactions_enabled": False, "message": "সেবা তালিকায় দেখা গেলেও বাস্তব পেমেন্ট এখনো বন্ধ।"}
+@app.get("/api/v1/providers")
+def providers():
+    return {"items":PROVIDERS,"live_transactions_enabled":False,"message":"প্রতিটি সেবার অনুমোদিত API সংযোগ সম্পন্ন হলে চালু হবে।"}
+
+@app.post("/api/v1/auth/register", response_model=AuthOut)
+def register(payload:RegisterRequest, db:Session=Depends(get_db)):
+    if db.scalar(select(User).where(User.phone==payload.phone)):
+        raise HTTPException(status_code=409,detail="এই মোবাইল নম্বর দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
+    user=User(phone=payload.phone,password_hash=password_hasher.hash(payload.password),full_name=payload.full_name.strip())
+    db.add(user); db.commit(); db.refresh(user)
+    return AuthOut(access_token=issue_token(user.id),user=user)
+
+@app.post("/api/v1/auth/login", response_model=AuthOut)
+def login(payload:LoginRequest, db:Session=Depends(get_db)):
+    user=db.scalar(select(User).where(User.phone==payload.phone))
+    if user is None or not password_hasher.verify(payload.password,user.password_hash):
+        raise HTTPException(status_code=401,detail="মোবাইল নম্বর অথবা পাসওয়ার্ড সঠিক নয়।")
+    return AuthOut(access_token=issue_token(user.id),user=user)
+
+@app.get("/api/v1/auth/me",response_model=UserOut)
+def me(user:User=Depends(current_user)):
+    return user
+
+@app.put("/api/v1/auth/profile", response_model=UserOut)
+def update_profile(payload: ProfileUpdateRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    name = payload.full_name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="নাম খালি রাখা যাবে না।")
+    user.full_name = name
+    db.commit()
+    db.refresh(user)
+    return user
+
+@app.post("/api/v1/auth/change-password")
+def change_password(payload: PasswordChangeRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not password_hasher.verify(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="বর্তমান পাসওয়ার্ড সঠিক নয়।")
+    if password_hasher.verify(payload.new_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="নতুন পাসওয়ার্ডটি বর্তমান পাসওয়ার্ডের থেকে আলাদা হতে হবে।")
+    user.password_hash = password_hasher.hash(payload.new_password)
+    db.commit()
+    return {"ok": True, "message": "পাসওয়ার্ড পরিবর্তন হয়েছে। নিরাপত্তার জন্য আবার লগইন করুন।"}
+
+
+@app.get("/api/v1/internal-wallet/status")
+def internal_wallet_status():
+    return {
+        "wallet_accounts_enabled": True,
+        "internal_transfers_enabled": internal_wallet_transfers_enabled(),
+        "live_transactions_enabled": False,
+        "external_funding_enabled": False,
+        "withdrawals_enabled": False,
+        "mode": "INTERNAL_ONLY",
+        "message": "ওয়ালেট অ্যাকাউন্ট তৈরি করা যাবে; বাস্তব টাকা জমা/উত্তোলন ও বাহ্যিক পেমেন্ট চালু নেই।"
+    }
+
+
+@app.get("/api/v1/internal-wallet")
+def get_internal_wallet(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    wallet = ensure_internal_wallet(db, user)
+    balance = internal_wallet_balance(db, wallet.wallet_id)
+    return {
+        "wallet_id": wallet.wallet_id,
+        "balance": str(balance),
+        "available_balance": str(balance),
+        "currency": wallet.currency,
+        "status": wallet.status,
+        "mode": "INTERNAL_ONLY",
+        "real_money": False,
+        "redeemable": False,
+        "funding_enabled": False,
+        "withdrawals_enabled": False,
+        "transfers_enabled": internal_wallet_transfers_enabled()
+    }
+
+
+@app.post("/api/v1/internal-wallet/transfers")
+def internal_wallet_transfer(
+    payload: InternalWalletTransferRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=100),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db)
+):
+    if not internal_wallet_transfers_enabled():
+        raise HTTPException(status_code=503, detail="Internal wallet transfer এখনো চালু করা হয়নি।")
+    if payload.recipient_phone == user.phone:
+        raise HTTPException(status_code=400, detail="নিজের ওয়ালেটে টাকা পাঠানো যাবে না।")
+
+    sender_wallet = ensure_internal_wallet(db, user)
+    recipient = db.scalar(select(User).where(User.phone == payload.recipient_phone))
+    if recipient is None:
+        raise HTTPException(status_code=404, detail="প্রাপকের BilPay অ্যাকাউন্ট পাওয়া যায়নি।")
+    recipient_wallet = ensure_internal_wallet(db, recipient)
+
+    existing = db.scalar(select(InternalWalletTransfer).where(
+        InternalWalletTransfer.idempotency_key == idempotency_key
+    ))
+    if existing is not None:
+        if (existing.sender_wallet_id != sender_wallet.wallet_id or
+            existing.recipient_wallet_id != recipient_wallet.wallet_id or
+            Decimal(existing.amount) != payload.amount):
+            raise HTTPException(status_code=409, detail="এই Idempotency-Key আগে অন্য অনুরোধে ব্যবহার হয়েছে।")
+        return {
+            "transaction_id": existing.transaction_id,
+            "status": existing.status,
+            "amount": str(existing.amount),
+            "fee": str(existing.fee),
+            "mode": "INTERNAL_ONLY",
+            "real_money": False,
+            "message": "আগের লেনদেনের ফলাফল ফেরত দেওয়া হয়েছে।"
+        }
+
+    db.commit()
+    try:
+        with db.begin():
+            locked = db.scalars(select(InternalWalletAccount).where(
+                InternalWalletAccount.wallet_id.in_([sender_wallet.wallet_id, recipient_wallet.wallet_id])
+            ).order_by(InternalWalletAccount.wallet_id).with_for_update()).all()
+            wallet_map = {item.wallet_id: item for item in locked}
+            sender_locked = wallet_map.get(sender_wallet.wallet_id)
+            recipient_locked = wallet_map.get(recipient_wallet.wallet_id)
+            if sender_locked is None or recipient_locked is None:
+                raise HTTPException(status_code=409, detail="ওয়ালেট অ্যাকাউন্ট পাওয়া যায়নি।")
+            if sender_locked.status != "ACTIVE" or recipient_locked.status != "ACTIVE":
+                raise HTTPException(status_code=403, detail="একটি ওয়ালেট বর্তমানে লেনদেনের জন্য সক্রিয় নয়।")
+            current_balance = internal_wallet_balance(db, sender_locked.wallet_id)
+            if current_balance < payload.amount:
+                raise HTTPException(status_code=400, detail="পর্যাপ্ত ব্যালেন্স নেই। কোনো টাকা কাটা হয়নি।")
+            transaction_id = "BPI-" + uuid.uuid4().hex[:24].upper()
+            db.add(InternalWalletTransfer(
+                transaction_id=transaction_id,
+                idempotency_key=idempotency_key,
+                sender_wallet_id=sender_locked.wallet_id,
+                recipient_wallet_id=recipient_locked.wallet_id,
+                amount=payload.amount,
+                fee=Decimal("0.00"),
+                status="POSTED"
+            ))
+            db.flush()
+            db.add_all([
+                InternalWalletLedgerEntry(
+                    entry_id=uuid.uuid4().hex,
+                    transaction_id=transaction_id,
+                    wallet_id=sender_locked.wallet_id,
+                    entry_type="DEBIT",
+                    amount=payload.amount,
+                    currency="BDT"
+                ),
+                InternalWalletLedgerEntry(
+                    entry_id=uuid.uuid4().hex,
+                    transaction_id=transaction_id,
+                    wallet_id=recipient_locked.wallet_id,
+                    entry_type="CREDIT",
+                    amount=payload.amount,
+                    currency="BDT"
+                )
+            ])
+        return {
+            "transaction_id": transaction_id,
+            "status": "POSTED",
+            "amount": str(payload.amount),
+            "fee": "0.00",
+            "mode": "INTERNAL_ONLY",
+            "real_money": False,
+            "message": "অভ্যন্তরীণ লেনদেন সম্পন্ন হয়েছে।"
+        }
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(select(InternalWalletTransfer).where(
+            InternalWalletTransfer.idempotency_key == idempotency_key
+        ))
+        if existing is not None and existing.sender_wallet_id == sender_wallet.wallet_id and existing.recipient_wallet_id == recipient_wallet.wallet_id and Decimal(existing.amount) == payload.amount:
+            return {
+                "transaction_id": existing.transaction_id,
+                "status": existing.status,
+                "amount": str(existing.amount),
+                "fee": str(existing.fee),
+                "mode": "INTERNAL_ONLY",
+                "real_money": False,
+                "message": "আগের লেনদেনের ফলাফল ফেরত দেওয়া হয়েছে।"
+            }
+        raise HTTPException(status_code=409, detail="এই Idempotency-Key ইতিমধ্যে ব্যবহার হয়েছে।")
+    except Exception:
+        db.rollback()
+        raise
+
+
+@app.get("/api/v1/internal-wallet/transactions")
+def internal_wallet_transactions(user: User = Depends(current_user), db: Session = Depends(get_db), limit: int = 20):
+    limit = max(1, min(limit, 100))
+    wallet = ensure_internal_wallet(db, user)
+    rows = db.scalars(select(InternalWalletTransfer).where(
+        (InternalWalletTransfer.sender_wallet_id == wallet.wallet_id) |
+        (InternalWalletTransfer.recipient_wallet_id == wallet.wallet_id)
+    ).order_by(InternalWalletTransfer.created_at.desc()).limit(limit)).all()
+    return {"items": [{
+        "transaction_id": row.transaction_id,
+        "direction": "DEBIT" if row.sender_wallet_id == wallet.wallet_id else "CREDIT",
+        "amount": str(row.amount),
+        "fee": str(row.fee),
+        "status": row.status,
+        "created_at": row.created_at.isoformat()
+    } for row in rows], "mode": "INTERNAL_ONLY", "real_money": False}
+
 
 
 @app.get("/api/v1/sandbox/status")
