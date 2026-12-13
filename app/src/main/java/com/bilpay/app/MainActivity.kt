@@ -113,13 +113,22 @@ class MainActivity : Activity() {
                 showInfo("QR স্ক্যান বাতিল", "আপনি স্ক্যান বন্ধ করেছেন। চাইলে আবার QR বাটনে চাপ দিন।")
             } else {
                 val payload = result.contents.trim()
+                val qrInfo = parseBanglaQrPayload(payload)
+                val details = buildString {
+                    append("QR ধরন: ").append(qrInfo["format"] ?: "অপরিচিত").append("\\n")
+                    qrInfo["name"]?.takeIf { it.isNotBlank() }?.let { append("প্রাপক/প্রতিষ্ঠান: ").append(it).append("\\n") }
+                    qrInfo["city"]?.takeIf { it.isNotBlank() }?.let { append("শহর: ").append(it).append("\\n") }
+                    qrInfo["amount"]?.takeIf { it.isNotBlank() }?.let { append("QR-এ নির্ধারিত পরিমাণ: ").append(it).append(" ").append(qrInfo["currency"] ?: "").append("\\n") }
+                    qrInfo["country"]?.takeIf { it.isNotBlank() }?.let { append("দেশ: ").append(it).append("\\n") }
+                    append("\\nনিরাপত্তা: QR স্ক্যান করলেই টাকা পাঠানো হবে না। প্রাপকের পরিচয় ও পরিমাণ যাচাই করে অনুমোদিত পেমেন্ট নেটওয়ার্কে লেনদেন নিশ্চিত করতে হবে।")
+                }
                 android.app.AlertDialog.Builder(this)
-                    .setTitle("QR কোড পাওয়া গেছে")
-                    .setMessage(payload + "\\n\\nনিরাপত্তা: QR-এর তথ্য যাচাই না করে কাউকে টাকা পাঠাবেন না। এই স্ক্যানটি এখন শুধু QR তথ্য পড়বে; বাস্তব পেমেন্টের জন্য অনুমোদিত মার্চেন্ট/পেমেন্ট API সংযোগ প্রয়োজন।")
+                    .setTitle(if (qrInfo["format"] == "Bangla QR / EMVCo") "Bangla QR শনাক্ত হয়েছে" else "QR কোড পাওয়া গেছে")
+                    .setMessage(details)
                     .setPositiveButton("ঠিক আছে", null)
-                    .setNeutralButton("কপি করুন") { _, _ ->
+                    .setNeutralButton("QR তথ্য কপি") { _, _ ->
                         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("BilPay QR", payload))
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("BPay QR", payload))
                         showInfo("কপি হয়েছে", "QR-এর তথ্য ক্লিপবোর্ডে কপি করা হয়েছে।")
                     }
                     .show()
@@ -127,6 +136,50 @@ class MainActivity : Activity() {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /**
+     * Reads EMVCo-style TLV fields commonly used by interoperable QR payments.
+     * Parsing is informational only; it never authorizes or initiates a transfer.
+     */
+    private fun parseBanglaQrPayload(payload: String): Map<String, String> {
+        val fields = linkedMapOf<String, String>()
+        var index = 0
+        var validTlv = payload.isNotEmpty()
+        while (index + 4 <= payload.length) {
+            val tag = payload.substring(index, index + 2)
+            val lengthText = payload.substring(index + 2, index + 4)
+            if (!tag.all { it.isDigit() } || !lengthText.all { it.isDigit() }) {
+                validTlv = false
+                break
+            }
+            val length = lengthText.toIntOrNull() ?: run { validTlv = false; break }
+            index += 4
+            if (length < 0 || index + length > payload.length) {
+                validTlv = false
+                break
+            }
+            fields[tag] = payload.substring(index, index + length)
+            index += length
+        }
+        if (index != payload.length) validTlv = false
+        if (!validTlv || fields.isEmpty()) {
+            return mapOf("format" to "সাধারণ QR (EMVCo ফরম্যাট নিশ্চিত নয়)")
+        }
+        val currency = when (fields["53"]) {
+            "050" -> "BDT"
+            "840" -> "USD"
+            else -> fields["53"].orEmpty()
+        }
+        val result = linkedMapOf("format" to "Bangla QR / EMVCo")
+        fields["59"]?.let { result["name"] = it }
+        fields["60"]?.let { result["city"] = it }
+        fields["54"]?.let { result["amount"] = it }
+        if (currency.isNotBlank()) result["currency"] = currency
+        fields["58"]?.let { result["country"] = it }
+        fields["01"]?.let { result["initiation"] = if (it == "11") "স্থির QR" else if (it == "12") "ডাইনামিক QR" else it }
+        result["crc_present"] = if (fields.containsKey("63")) "yes" else "no"
+        return result
     }
 
     private fun showInfo(title: String, message: String) {
