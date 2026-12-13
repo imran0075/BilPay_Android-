@@ -123,7 +123,7 @@ class MainActivity : Activity() {
                     append("\\nনিরাপত্তা: QR স্ক্যান করলেই টাকা পাঠানো হবে না। প্রাপকের পরিচয় ও পরিমাণ যাচাই করে অনুমোদিত পেমেন্ট নেটওয়ার্কে লেনদেন নিশ্চিত করতে হবে।")
                 }
                 android.app.AlertDialog.Builder(this)
-                    .setTitle(if (qrInfo["format"] == "Bangla QR / EMVCo") "Bangla QR শনাক্ত হয়েছে" else "QR কোড পাওয়া গেছে")
+                    .setTitle(if (qrInfo["format"] == "EMVCo QR (Bangla QR compatibility not yet verified)") "Bangla QR শনাক্ত হয়েছে" else "QR কোড পাওয়া গেছে")
                     .setMessage(details)
                     .setPositiveButton("ঠিক আছে", null)
                     .setNeutralButton("QR তথ্য কপি") { _, _ ->
@@ -153,7 +153,11 @@ class MainActivity : Activity() {
                 validTlv = false
                 break
             }
-            val length = lengthText.toIntOrNull() ?: run { validTlv = false; break }
+            val length = lengthText.toIntOrNull()
+            if (length == null) {
+                validTlv = false
+                break
+            }
             index += 4
             if (length < 0 || index + length > payload.length) {
                 validTlv = false
