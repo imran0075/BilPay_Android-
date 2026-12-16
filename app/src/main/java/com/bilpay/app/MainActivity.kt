@@ -708,13 +708,25 @@ class MainActivity : Activity() {
             runOnUiThread {
                 progress.dismiss()
                 showInfo(title, message)
-                if (credited) showSandboxWallet()
+                if (credited) {
+                    // EPS verification credits SandboxWallet; refresh the home card from
+                    // that same server ledger so the newly verified amount appears.
+                    resetHomeBalance()
+                    toggleHomeBalance()
+                    showSandboxWallet()
+                }
             }
         }.start()
     }
 
 
     private fun showInternalWallet() {
+        // In the current EPS integration, verified top-ups and Sandbox transfers share
+        // the SandboxWallet ledger. Route the wallet screen to that same balance source.
+        showSandboxWallet()
+    }
+
+    private fun showInternalWalletLegacyDisabled() {
         val token = securePrefs().getString("access_token", null)
         if (token.isNullOrBlank()) { showInfo("লগইন প্রয়োজন", "নিজস্ব ওয়ালেট দেখতে আগে BilPay অ্যাকাউন্টে লগইন করুন।"); showAuthForm(false); return }
         val progress = android.app.ProgressDialog(this).apply { setMessage("নিজস্ব ওয়ালেট যাচাই হচ্ছে…"); setCancelable(false); show() }
@@ -1231,12 +1243,16 @@ class MainActivity : Activity() {
             var fetchedBalance = ""
             var error = ""
             try {
-                val (walletCode, walletBody) = sandboxRequest("GET", "/api/v1/internal-wallet", token)
+                val (walletCode, walletBody) = sandboxRequest("GET", "/api/v1/sandbox/wallet", token)
                 if (walletCode in 200..299) {
                     val wallet = JSONObject(walletBody)
-                    fetchedBalance = wallet.optString("available_balance", wallet.optString("balance", ""))
-                    if (fetchedBalance.isBlank()) error = "সার্ভার ব্যালেন্সের তথ্য দেয়নি।"
-                } else error = sandboxHttpMessage(walletCode, "নিজস্ব ওয়ালেট ব্যালেন্স আনা")
+                    val mode = wallet.optString("mode")
+                    val isRealMoney = wallet.optBoolean("real_money", true)
+                    fetchedBalance = wallet.optString("balance", "")
+                    if (mode != "SANDBOX" || isRealMoney || fetchedBalance.isBlank()) {
+                        error = "সার্ভার থেকে নিরাপদ Sandbox ব্যালেন্স পাওয়া যায়নি।"
+                    }
+                } else error = sandboxHttpMessage(walletCode, "ওয়ালেট ব্যালেন্স আনা")
             } catch (_: Exception) {
                 error = "সার্ভারে সংযোগ করা যায়নি। ইন্টারনেট পরীক্ষা করে আবার চেষ্টা করুন।"
             }
@@ -1486,7 +1502,7 @@ class MainActivity : Activity() {
             contentDescription = "Tap for Balance"
             setOnClickListener { toggleHomeBalance() }
         }
-        balanceHint.addView(text("Tap for Balance", 12f, red, true))
+        balanceHint.addView(text("ব্যালেন্স দেখুন • Sandbox", 11f, red, true))
         val eyeIcon = FrameLayout(this).apply {
             contentDescription = "ব্যালেন্স লুকানো"
             addView(text("◉", 15f, red, true).apply {
