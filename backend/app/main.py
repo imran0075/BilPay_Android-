@@ -1,12 +1,17 @@
 import os
 import uuid
+import hmac
+import hashlib
+import base64
+
+import httpx
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Literal, Optional
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from pwdlib import PasswordHash
@@ -65,6 +70,20 @@ class Transaction(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
     user: Mapped[User] = relationship(back_populates="transactions")
 
+
+class EPSPayment(Base):
+    __tablename__ = "eps_sandbox_payments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_transaction_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    customer_order_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    eps_transaction_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    status: Mapped[str] = mapped_column(String(20), default="PENDING")
+    redirect_url: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+    credited_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 class SandboxWallet(Base):
     __tablename__ = "sandbox_wallets"
@@ -257,6 +276,16 @@ class PaymentIntentRequest(BaseModel):
     customer_reference: str = Field(min_length=3, max_length=80)
     customer_phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     currency: Literal["BDT"] = "BDT"
+
+class EPSSandboxTopupRequest(BaseModel):
+    amount: Decimal = Field(gt=0, le=Decimal("50000"), max_digits=12, decimal_places=2)
+    customer_name: str = Field(min_length=2, max_length=80)
+    customer_email: str = Field(min_length=5, max_length=120)
+    customer_address: str = Field(min_length=3, max_length=180)
+    customer_city: str = Field(min_length=2, max_length=60)
+    customer_state: str = Field(min_length=2, max_length=60)
+    customer_postcode: str = Field(min_length=3, max_length=12)
+    customer_country: str = Field(default="BD", min_length=2, max_length=60)
 
 class SandboxGrantRequest(BaseModel):
     # Admin-only sandbox top-up. A single credit may be at most BDT 1,000,000.
@@ -923,6 +952,178 @@ def admin_audit(admin: User = Depends(admin_user), db: Session = Depends(get_db)
     record_admin_action(db, admin, "view_audit_log", "audit", f"Viewed up to {limit} audit entries")
     rows = db.scalars(select(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(limit)).all()
     return {"items": [{"id": x.id, "admin_user_id": x.admin_user_id, "action": x.action, "target": x.target, "details": x.details, "created_at": x.created_at.isoformat()} for x in rows]}
+
+
+def eps_sandbox_config():
+    keys = ["EPS_SANDBOX_MERCHANT_ID", "EPS_SANDBOX_STORE_ID", "EPS_SANDBOX_USERNAME",
+            "EPS_SANDBOX_PASSWORD", "EPS_SANDBOX_HASH_KEY"]
+    values = {key: os.getenv(key, "").strip() for key in keys}
+    missing = [key for key, value in values.items() if not value]
+    if missing:
+        raise HTTPException(status_code=503, detail={"code":"EPS_SANDBOX_NOT_CONFIGURED",
+            "message":"EPS Sandbox credentials Render Environment-এ নিরাপদে সেট করা হয়নি।",
+            "missing":missing})
+    return values
+
+def eps_hash(message: str, hash_key: str) -> str:
+    # EPS guide: UTF-8 HashKey -> HMAC-SHA512(message/UserID) -> Base64.
+    digest = hmac.new(hash_key.encode("utf-8"), message.encode("utf-8"), hashlib.sha512).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+def eps_post_json(url: str, payload: dict, headers: dict):
+    try:
+        with httpx.Client(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
+            response = client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail={"code":"EPS_UPSTREAM_HTTP_ERROR",
+            "message":"EPS Sandbox API অনুরোধ গ্রহণ করেনি।","upstream_status":exc.response.status_code})
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=502, detail={"code":"EPS_UPSTREAM_UNAVAILABLE",
+            "message":"EPS Sandbox API-তে সংযোগ বা response যাচাই করা যায়নি।"})
+
+def eps_get_json(url: str, headers: dict):
+    try:
+        with httpx.Client(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
+            response = client.get(url, headers=headers)
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail={"code":"EPS_UPSTREAM_HTTP_ERROR",
+            "message":"EPS Sandbox status API অনুরোধ গ্রহণ করেনি।","upstream_status":exc.response.status_code})
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=502, detail={"code":"EPS_UPSTREAM_UNAVAILABLE",
+            "message":"EPS Sandbox status response যাচাই করা যায়নি।"})
+
+@app.get("/api/v1/eps/sandbox/status")
+def eps_sandbox_status():
+    keys = ["EPS_SANDBOX_MERCHANT_ID", "EPS_SANDBOX_STORE_ID", "EPS_SANDBOX_USERNAME",
+            "EPS_SANDBOX_PASSWORD", "EPS_SANDBOX_HASH_KEY"]
+    configured = all(os.getenv(key, "").strip() for key in keys)
+    return {"provider":"EPS","environment":"SANDBOX","credentials_configured":configured,
+            "payment_initiation_enabled":configured,"live_transactions_enabled":False,
+            "real_money":False,"wallet_credit":"EPS verified sandbox transactions only"}
+
+@app.post("/api/v1/eps/sandbox/initiate")
+def eps_sandbox_initiate(payload: EPSSandboxTopupRequest, request: Request,
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    sandbox_enabled()
+    cfg = eps_sandbox_config()
+    if not os.getenv("EPS_SANDBOX_SUCCESS_URL") or not os.getenv("EPS_SANDBOX_FAIL_URL") or not os.getenv("EPS_SANDBOX_CANCEL_URL"):
+        raise HTTPException(status_code=503, detail={"code":"EPS_RETURN_URLS_MISSING",
+            "message":"EPS Sandbox success/fail/cancel return URL Render Environment-এ সেট করতে হবে।"})
+    merchant_txn = str(uuid.uuid4().int)[:30]
+    order_id = "BPAY-" + uuid.uuid4().hex[:20].upper()
+    row = EPSPayment(merchant_transaction_id=merchant_txn, customer_order_id=order_id,
+                     user_id=user.id, amount=payload.amount, status="CREATED")
+    db.add(row)
+    db.commit()
+    try:
+        token_data = eps_post_json("https://sandboxpgapi.eps.com.bd/v1/Auth/GetToken",
+            {"userName":cfg["EPS_SANDBOX_USERNAME"],"password":cfg["EPS_SANDBOX_PASSWORD"]},
+            {"x-hash":eps_hash(cfg["EPS_SANDBOX_USERNAME"],cfg["EPS_SANDBOX_HASH_KEY"])})
+        token = token_data.get("token") if isinstance(token_data,dict) else None
+        if not token:
+            raise HTTPException(status_code=502, detail={"code":"EPS_TOKEN_FAILED",
+                "message":"EPS Sandbox Token পাওয়া যায়নি।","eps_error_code":token_data.get("errorCode") if isinstance(token_data,dict) else None})
+        customer_ip = request.client.host if request.client else "127.0.0.1"
+        init_body = {
+            "merchantId":cfg["EPS_SANDBOX_MERCHANT_ID"],"storeId":cfg["EPS_SANDBOX_STORE_ID"],
+            "CustomerOrderId":order_id,"merchantTransactionId":merchant_txn,
+            "transactionTypeId":2,"financialEntityId":0,"transitionStatusId":0,
+            "totalAmount":float(payload.amount),"ipAddress":customer_ip,"version":"1",
+            "successUrl":os.getenv("EPS_SANDBOX_SUCCESS_URL"),"failUrl":os.getenv("EPS_SANDBOX_FAIL_URL"),
+            "cancelUrl":os.getenv("EPS_SANDBOX_CANCEL_URL"),
+            "customerName":payload.customer_name,"customerEmail":payload.customer_email,
+            "CustomerAddress":payload.customer_address,"CustomerAddress2":"",
+            "CustomerCity":payload.customer_city,"CustomerState":payload.customer_state,
+            "CustomerPostcode":payload.customer_postcode,"CustomerCountry":payload.customer_country,
+            "CustomerPhone":user.phone,"ShippingMethod":"NO","NoOfItem":"1",
+            "ProductName":"BPay Wallet Sandbox Top-up","ProductProfile":"general",
+            "ProductCategory":"Digital Service","ProductList":[{"ProductName":"BPay Wallet Sandbox Top-up",
+                "NoOfItem":"1","ProductProfile":"general","ProductCategory":"Digital Service",
+                "ProductPrice":str(payload.amount)}]
+        }
+        init_data = eps_post_json("https://sandboxpgapi.eps.com.bd/v1/EPSEngine/InitializeEPS",
+            init_body,{"x-hash":eps_hash(merchant_txn,cfg["EPS_SANDBOX_HASH_KEY"]),
+                       "Authorization":"Bearer "+token})
+        redirect_url = init_data.get("RedirectURL") if isinstance(init_data,dict) else None
+        eps_txn_id = init_data.get("TransactionId") if isinstance(init_data,dict) else None
+        if not redirect_url or not eps_txn_id:
+            raise HTTPException(status_code=502, detail={"code":"EPS_INITIALIZE_FAILED",
+                "message":"EPS checkout URL তৈরি হয়নি।","eps_error_code":init_data.get("ErrorCode") if isinstance(init_data,dict) else None})
+        row = db.scalar(select(EPSPayment).where(EPSPayment.merchant_transaction_id==merchant_txn))
+        row.eps_transaction_id=str(eps_txn_id)
+        row.redirect_url=str(redirect_url)
+        row.status="INITIATED"
+        db.commit()
+        return {"provider":"EPS","environment":"SANDBOX","merchant_transaction_id":merchant_txn,
+                "customer_order_id":order_id,"redirect_url":redirect_url,"status":"PENDING",
+                "real_money":False,"message":"EPS Sandbox checkout তৈরি হয়েছে; সফলতা যাচাইয়ের পরই Sandbox balance credit হবে।"}
+    except Exception:
+        db.rollback()
+        row = db.scalar(select(EPSPayment).where(EPSPayment.merchant_transaction_id==merchant_txn))
+        if row:
+            row.status="INITIATION_FAILED"
+            db.commit()
+        raise
+
+@app.post("/api/v1/eps/sandbox/verify/{merchant_transaction_id}")
+def eps_sandbox_verify(merchant_transaction_id: str, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    sandbox_enabled()
+    cfg = eps_sandbox_config()
+    db.commit()
+    with db.begin():
+        row = db.scalar(select(EPSPayment).where(
+            EPSPayment.merchant_transaction_id==merchant_transaction_id,
+            EPSPayment.user_id==user.id).with_for_update())
+        if row is None:
+            raise HTTPException(status_code=404, detail="EPS Sandbox transaction পাওয়া যায়নি।")
+        if row.credited_at is not None:
+            wallet = db.scalar(select(SandboxWallet).where(SandboxWallet.user_id==user.id))
+            return {"status":"SUCCESS","already_credited":True,
+                    "balance":str(wallet.balance if wallet else Decimal("0.00")),
+                    "mode":"SANDBOX","real_money":False,"redeemable":False}
+        if row.status in {"CREATED","INITIATION_FAILED"} or not row.eps_transaction_id:
+            raise HTTPException(status_code=409, detail={"code":"EPS_NOT_INITIALIZED","message":"EPS checkout initialize হয়নি।"})
+        token_data = eps_post_json("https://sandboxpgapi.eps.com.bd/v1/Auth/GetToken",
+            {"userName":cfg["EPS_SANDBOX_USERNAME"],"password":cfg["EPS_SANDBOX_PASSWORD"]},
+            {"x-hash":eps_hash(cfg["EPS_SANDBOX_USERNAME"],cfg["EPS_SANDBOX_HASH_KEY"])})
+        token = token_data.get("token") if isinstance(token_data,dict) else None
+        if not token:
+            raise HTTPException(status_code=502, detail={"code":"EPS_TOKEN_FAILED","message":"EPS verification token পাওয়া যায়নি।"})
+        verify_url=("https://sandboxpgapi.eps.com.bd/v1/EPSEngine/CheckMerchantTransactionStatus"
+                    "?merchantTransactionId="+merchant_transaction_id)
+        verified=eps_get_json(verify_url,{"x-hash":eps_hash(merchant_transaction_id,cfg["EPS_SANDBOX_HASH_KEY"]),
+                                          "Authorization":"Bearer "+token})
+        eps_status=str(verified.get("Status","")).strip().lower() if isinstance(verified,dict) else ""
+        try:
+            verified_amount=Decimal(str(verified.get("TotalAmount","0")))
+        except Exception:
+            verified_amount=Decimal("0")
+        verified_id=str(verified.get("MerchantTransactionId","")) if isinstance(verified,dict) else ""
+        if eps_status != "success" or verified_id != merchant_transaction_id or verified_amount != Decimal(row.amount):
+            row.status="PENDING" if eps_status not in {"failed","cancel","cancelled"} else "FAILED"
+            db.flush()
+            return {"status":row.status,"credited":False,"mode":"SANDBOX","real_money":False,
+                    "message":"EPS সফলতা, transaction ID এবং amount পুরোপুরি মেলেনি; কোনো balance credit হয়নি।"}
+        wallet=db.scalar(select(SandboxWallet).where(SandboxWallet.user_id==user.id).with_for_update())
+        if wallet is None:
+            wallet=SandboxWallet(user_id=user.id,balance=Decimal("0.00"),mode="SANDBOX")
+            db.add(wallet)
+            db.flush()
+        wallet.balance=Decimal(wallet.balance)+Decimal(row.amount)
+        row.status="SUCCESS"
+        row.credited_at=datetime.now(timezone.utc)
+        db.add(SandboxLedgerEntry(entry_id=uuid.uuid4().hex,transaction_id=merchant_transaction_id,
+            user_id=user.id,amount=row.amount,entry_type="EPS_TEST_CREDIT",mode="SANDBOX"))
+        db.add(AdminAuditLog(admin_user_id=user.id,action="eps_sandbox_verified_credit",
+            target=merchant_transaction_id,details=f"EPS verified sandbox credit {row.amount} BDT"))
+        db.flush()
+        return {"status":"SUCCESS","credited":True,"amount":str(row.amount),
+                "balance":str(wallet.balance),"mode":"SANDBOX","real_money":False,"redeemable":False}
 
 @app.post("/api/v1/payments/initiate")
 def initiate_payment(payload:PaymentIntentRequest,user:User=Depends(current_user)):
