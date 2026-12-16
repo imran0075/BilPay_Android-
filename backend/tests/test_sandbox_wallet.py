@@ -41,20 +41,22 @@ def test_free_internal_sandbox_transfer_and_idempotency(monkeypatch):
         assert client.get("/api/v1/auth/me", headers=sender_headers).json()["is_admin"] is False
         recipient_phone, recipient_headers = register(client, "018")
 
+        # Sandbox grant is intentionally restricted to the authenticated admin's own wallet.
         grant = client.post("/api/v1/admin/sandbox/grant", headers=admin_headers,
-                            json={"user_phone": sender_phone, "amount": "1000.00"})
+                            json={"amount": "1000.00"})
         assert grant.status_code == 200
         assert grant.json()["real_money"] is False
         assert grant.json()["redeemable"] is False
+        assert grant.json()["credited_account"] == "admin_self"
 
         transfer_payload = {"recipient_phone": recipient_phone, "amount": "500.00"}
-        headers = {**sender_headers, "Idempotency-Key": "sandbox-transfer-unique-001"}
+        headers = {**admin_headers, "Idempotency-Key": "sandbox-transfer-unique-001"}
         sent = client.post("/api/v1/sandbox/transfers/internal", headers=headers, json=transfer_payload)
         replay = client.post("/api/v1/sandbox/transfers/internal", headers=headers, json=transfer_payload)
-        sender_wallet = client.get("/api/v1/sandbox/wallet", headers=sender_headers)
+        sender_wallet = client.get("/api/v1/sandbox/wallet", headers=admin_headers)
         recipient_wallet = client.get("/api/v1/sandbox/wallet", headers=recipient_headers)
-        live_wallet = client.get("/api/v1/wallet", headers=sender_headers)
-        sender_user_id = client.get("/api/v1/auth/me", headers=sender_headers).json()["id"]
+        live_wallet = client.get("/api/v1/wallet", headers=admin_headers)
+        sender_user_id = client.get("/api/v1/auth/me", headers=admin_headers).json()["id"]
         with api.SessionLocal() as test_db:
             sender_ledger_total = test_db.query(api.SandboxLedgerEntry).filter(
                 api.SandboxLedgerEntry.user_id == sender_user_id,
