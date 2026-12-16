@@ -973,8 +973,8 @@ class MainActivity : Activity() {
                 progress.dismiss()
                 if (error.isNotBlank()) showInfo("EPS Checkout ব্যর্থ", error)
                 else try {
+                    Toast.makeText(this, "EPS Sandbox Checkout খুলছে। পেমেন্ট শেষে BPay-তে ফিরে Add Money থেকে পেমেন্ট যাচাই করুন।", Toast.LENGTH_LONG).show()
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(redirect)))
-                    showInfo("EPS Sandbox", "EPS পেমেন্ট পেজ খোলা হয়েছে। পেমেন্ট শেষে ব্রাউজার থেকে BPay-তে ফিরে এসে Add Money চাপুন, তারপর 'এখন যাচাই করুন' নির্বাচন করুন। সার্ভার EPS থেকে সফলতা নিশ্চিত না করলে ব্যালেন্স যোগ হবে না।")
                 } catch (_: Exception) {
                     showInfo("Checkout খোলা যায়নি", "ব্রাউজার পাওয়া যায়নি। পরে আবার চেষ্টা করুন।")
                 }
