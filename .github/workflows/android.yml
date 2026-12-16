@@ -83,6 +83,17 @@ jobs:
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
           echo "APK_SHA256=$APK_SHA256" >> "$GITHUB_ENV"
 
+      - name: Build BPay EPS Sandbox staging APK
+        run: gradle --no-daemon -PBILPAY_API_BASE_URL="https://bilpay-sandbox-api-v2.onrender.com" assembleDebug
+
+      - name: Upload BPay EPS Sandbox staging APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BPay-EPS-Sandbox-Staging-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Publish latest signed APK for in-app updates
         uses: softprops/action-gh-release@v2
         with:
