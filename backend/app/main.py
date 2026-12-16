@@ -996,6 +996,15 @@ def eps_get_json(url: str, headers: dict):
         raise HTTPException(status_code=502, detail={"code":"EPS_UPSTREAM_UNAVAILABLE",
             "message":"EPS Sandbox status response যাচাই করা যায়নি।"})
 
+@app.get("/api/v1/eps/sandbox/return/{result}")
+def eps_sandbox_return(result: str):
+    allowed = {"success", "fail", "cancel"}
+    if result not in allowed:
+        raise HTTPException(status_code=404, detail="Unknown EPS return state")
+    return {"provider":"EPS", "environment":"SANDBOX", "return_state":result.upper(),
+            "message":"Browser return received. Verify the merchant transaction on the server before showing any wallet credit.",
+            "real_money":False, "wallet_credited":False}
+
 @app.get("/api/v1/eps/sandbox/status")
 def eps_sandbox_status():
     keys = ["EPS_SANDBOX_MERCHANT_ID", "EPS_SANDBOX_STORE_ID", "EPS_SANDBOX_USERNAME",
