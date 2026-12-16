@@ -53,9 +53,10 @@ class MainActivity : Activity() {
             lower.contains("সেন্ড মানি") -> openSandboxTransferForm(false)
             lower.contains("ফান্ড ট্রান্সফার") -> openSandboxTransferForm(true)
             lower == "qr" || lower.contains("qr") -> startQrScanner()
-            lower.contains("অ্যাড মানি") || lower.contains("ক্যাশ") ||
-                lower.contains("bkash") || lower.contains("nagad") || lower.contains("rocket") || lower.contains("upay") ->
-                showInfo("সেবা চালুর অপেক্ষায়", "Cash In, Cash Out ও বাহ্যিক ট্রান্সফার এখনো চালু নয়। অনুমোদিত আর্থিক অংশীদার API ও চুক্তি যুক্ত হলে বাস্তব সেবা চালু হবে।")
+            lower == "অ্যাড মানি" -> showEPSAddMoney()
+            lower.contains("ক্যাশ") || lower.contains("bkash") || lower.contains("nagad") ||
+                lower.contains("rocket") || lower.contains("upay") ->
+                showInfo("সেবা চালুর অপেক্ষায়", "Cash Out ও বাহ্যিক ট্রান্সফার এখনো চালু নয়। অনুমোদিত আর্থিক অংশীদার API ও চুক্তি যুক্ত হলে বাস্তব সেবা চালু হবে।")
             else -> showInfo("সেবা প্রস্তুত হচ্ছে", "এই সুবিধাটি বাস্তবভাবে চালুর জন্য প্রয়োজনীয় সার্ভার বা সেবাদাতা সংযোগ এখনো সম্পন্ন হয়নি।")
         }
     }
@@ -542,6 +543,176 @@ class MainActivity : Activity() {
         connection.disconnect()
         return code to body
     }
+
+    private fun showEPSAddMoney() {
+        if (!BuildConfig.API_BASE_URL.contains("sandbox", ignoreCase = true)) {
+            showInfo("Add Money প্রস্তুত হচ্ছে", "EPS Sandbox পরীক্ষা শুধু BPay Staging অ্যাপে করা যাবে। বাস্তব Add Money এখনো চালু নয়।")
+            return
+        }
+        val token = securePrefs().getString("access_token", null)
+        if (token.isNullOrBlank()) {
+            showInfo("লগইন প্রয়োজন", "EPS Sandbox পরীক্ষা করতে আগে Staging অ্যাকাউন্টে লগইন করুন।")
+            showAuthForm(false)
+            return
+        }
+        val prefs = securePrefs()
+        val pending = prefs.getString("eps_pending_transaction", null)
+        if (!pending.isNullOrBlank()) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("EPS পেমেন্ট যাচাই")
+                .setMessage("আপনার একটি EPS Sandbox পেমেন্ট অপেক্ষমাণ আছে। EPS-এর পেমেন্ট পেজ থেকে ফিরে এসে সার্ভারে যাচাই করুন। যাচাই সফল না হওয়া পর্যন্ত Wallet-এ ব্যালেন্স যোগ হবে না।")
+                .setPositiveButton("এখন যাচাই করুন") { _, _ -> verifyEPSCheckout(token, pending) }
+                .setNegativeButton("বন্ধ", null)
+                .show()
+            return
+        }
+
+        val amount = EditText(this).apply {
+            hint = "পরিমাণ (৳)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val customerName = EditText(this).apply { hint = "আপনার নাম"; setSingleLine(true) }
+        val customerEmail = EditText(this).apply {
+            hint = "ইমেইল"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setSingleLine(true)
+        }
+        val address = EditText(this).apply { hint = "ঠিকানা"; setSingleLine(true) }
+        val city = EditText(this).apply { hint = "শহর / জেলা"; setSingleLine(true) }
+        val state = EditText(this).apply { hint = "বিভাগ"; setSingleLine(true) }
+        val postcode = EditText(this).apply { hint = "পোস্টকোড"; setSingleLine(true) }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            listOf(amount, customerName, customerEmail, address, city, state, postcode).forEach { field ->
+                addView(field, LinearLayout.LayoutParams(-1, dp(52)))
+            }
+            addView(text("এটি EPS Demo/Sandbox পেমেন্ট। বাস্তব টাকা নয়; Sandbox ব্যালেন্স উত্তোলনযোগ্য নয়।", 12f, muted))
+        }
+        val scroll = ScrollView(this).apply { addView(fields) }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("EPS Sandbox • Add Money")
+            .setView(scroll)
+            .setPositiveButton("Checkout খুলুন", null)
+            .setNegativeButton("বাতিল", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = amount.text.toString().trim()
+                val parsed = value.toBigDecimalOrNull()
+                val name = customerName.text.toString().trim()
+                val email = customerEmail.text.toString().trim()
+                val addr = address.text.toString().trim()
+                val cityValue = city.text.toString().trim()
+                val stateValue = state.text.toString().trim()
+                val zip = postcode.text.toString().trim()
+                if (parsed == null || parsed <= java.math.BigDecimal.ZERO || parsed > java.math.BigDecimal("50000.00") ||
+                    name.length < 2 || !android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() ||
+                    addr.length < 3 || cityValue.length < 2 || stateValue.length < 2 || zip.length < 3) {
+                    showInfo("তথ্য যাচাই করুন", "৳১ থেকে ৳৫০,০০০-এর মধ্যে পরিমাণ এবং সব গ্রাহক তথ্য সঠিকভাবে পূরণ করুন।")
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                initiateEPSCheckout(token, parsed.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(),
+                    name, email, addr, cityValue, stateValue, zip)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun initiateEPSCheckout(token: String, amount: String, name: String, email: String,
+                                    address: String, city: String, state: String, postcode: String) {
+        val progress = android.app.ProgressDialog(this).apply {
+            setMessage("EPS Sandbox Checkout তৈরি হচ্ছে…")
+            setCancelable(false)
+            show()
+        }
+        Thread {
+            var redirect = ""
+            var merchantTransactionId = ""
+            var error = ""
+            try {
+                val payload = JSONObject()
+                    .put("amount", amount)
+                    .put("customer_name", name)
+                    .put("customer_email", email)
+                    .put("customer_address", address)
+                    .put("customer_city", city)
+                    .put("customer_state", state)
+                    .put("customer_postcode", postcode)
+                    .put("customer_country", "BD")
+                val (code, body) = sandboxRequest("POST", "/api/v1/eps/sandbox/initiate", token, payload)
+                val json = JSONObject(body)
+                if (code in 200..299 && json.optString("environment") == "SANDBOX") {
+                    redirect = json.optString("redirect_url")
+                    merchantTransactionId = json.optString("merchant_transaction_id")
+                    if (!redirect.startsWith("https://") || merchantTransactionId.isBlank()) {
+                        error = "EPS checkout-এর নিরাপদ URL বা Transaction ID পাওয়া যায়নি।"
+                    } else {
+                        securePrefs().edit().putString("eps_pending_transaction", merchantTransactionId).apply()
+                    }
+                } else {
+                    val detail = json.opt("detail")
+                    error = if (detail is JSONObject) detail.optString("message", "EPS Sandbox Checkout তৈরি হয়নি (HTTP $code)।")
+                        else if (detail is String) detail else "EPS Sandbox Checkout তৈরি হয়নি (HTTP $code)।"
+                }
+            } catch (e: Exception) {
+                error = "EPS Sandbox সংযোগ সমস্যা: " + (e.localizedMessage ?: "অজানা সমস্যা")
+            }
+            runOnUiThread {
+                progress.dismiss()
+                if (error.isNotBlank()) showInfo("EPS Checkout ব্যর্থ", error)
+                else try {
+                    Toast.makeText(this, "EPS Sandbox Checkout খুলছে। পেমেন্ট শেষে BPay-তে ফিরে Add Money থেকে পেমেন্ট যাচাই করুন।", Toast.LENGTH_LONG).show()
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(redirect)))
+                } catch (_: Exception) {
+                    showInfo("Checkout খোলা যায়নি", "ব্রাউজার পাওয়া যায়নি। পরে আবার চেষ্টা করুন।")
+                }
+            }
+        }.start()
+    }
+
+    private fun verifyEPSCheckout(token: String, merchantTransactionId: String) {
+        val progress = android.app.ProgressDialog(this).apply {
+            setMessage("EPS থেকে পেমেন্ট যাচাই হচ্ছে…")
+            setCancelable(false)
+            show()
+        }
+        Thread {
+            var title = "EPS পেমেন্ট যাচাই"
+            var message = "পেমেন্টের অবস্থা নিশ্চিত করা যায়নি।"
+            var credited = false
+            try {
+                val (code, body) = sandboxRequest("POST",
+                    "/api/v1/eps/sandbox/verify/" + android.net.Uri.encode(merchantTransactionId), token)
+                val json = JSONObject(body)
+                if (code in 200..299 && json.optString("status") == "SUCCESS") {
+                    credited = true
+                    securePrefs().edit().remove("eps_pending_transaction").apply()
+                    message = "EPS Sandbox পেমেন্ট সার্ভার থেকে সফলভাবে যাচাই হয়েছে।\nযোগ হয়েছে: ৳" +
+                        json.optString("amount", "0.00") + "\nSandbox Wallet ব্যালেন্স: ৳" +
+                        json.optString("balance", "0.00") + "\n\nএটি বাস্তব বা উত্তোলনযোগ্য টাকা নয়।"
+                } else if (code in 200..299) {
+                    title = "এখনো নিশ্চিত হয়নি"
+                    message = json.optString("message", "EPS পেমেন্ট এখনো সফল হিসেবে নিশ্চিত হয়নি। কোনো ব্যালেন্স যোগ হয়নি।")
+                    if (json.optString("status") == "FAILED") securePrefs().edit().remove("eps_pending_transaction").apply()
+                } else {
+                    val detail = json.opt("detail")
+                    message = if (detail is JSONObject) detail.optString("message", "যাচাই ব্যর্থ (HTTP $code)।")
+                        else if (detail is String) detail else "যাচাই ব্যর্থ (HTTP $code)। কোনো ব্যালেন্স যোগ হয়নি।"
+                }
+            } catch (e: Exception) {
+                message = "EPS যাচাই সংযোগ সমস্যা: " + (e.localizedMessage ?: "অজানা সমস্যা")
+            }
+            runOnUiThread {
+                progress.dismiss()
+                showInfo(title, message)
+                if (credited) showSandboxWallet()
+            }
+        }.start()
+    }
+
 
     private fun showInternalWallet() {
         val token = securePrefs().getString("access_token", null)
