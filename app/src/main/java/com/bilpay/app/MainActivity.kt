@@ -861,8 +861,8 @@ class MainActivity : Activity() {
 
     private fun sandboxHttpMessage(code: Int, action: String): String = when (code) {
         401 -> "লগইন সেশনের মেয়াদ শেষ হয়েছে। আবার লগইন করুন।"
-        403 -> "এই অ্যাকাউন্টের Sandbox Wallet ব্যবহারের অনুমতি নেই।"
-        404 -> "Sandbox Wallet সেবা পাওয়া যায়নি। পরে আবার চেষ্টা করুন।"
+        403 -> "এই অ্যাকাউন্টের Wallet ব্যবহারের অনুমতি নেই।"
+        404 -> "Wallet সেবা পাওয়া যায়নি। পরে আবার চেষ্টা করুন।"
         in 500..599 -> "BPay সার্ভারে সাময়িক সমস্যা হচ্ছে। কিছুক্ষণ পর আবার চেষ্টা করুন।"
         else -> "$action সম্পন্ন হয়নি (HTTP $code)। আবার চেষ্টা করুন।"
     }
