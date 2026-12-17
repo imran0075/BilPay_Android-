@@ -1,6 +1,12 @@
-name: Android PR validation
+name: BPay Test APK build
 on:
+  push:
+    branches: [ "feature/bpay-test-from-134" ]
+    paths:
+      - "app/**"
+      - ".github/workflows/android-pr-validation.yml"
   pull_request:
+    branches: [ "main" ]
     paths:
       - "app/**"
       - "gradle/**"
@@ -8,24 +14,38 @@ on:
       - "settings.gradle*"
       - ".github/workflows/android-pr-validation.yml"
 jobs:
-  build-debug:
+  build-bpay-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Compile isolated Android staging APK
-        run: gradle --no-daemon assembleDebug
-
-      - name: Upload staging APK
+      - name: Build installable BPay Test APK
+        run: gradle --no-daemon -PBILPAY_API_BASE_URL="https://bilpay-sandbox-api-v2.onrender.com" assembleRelease
+      - name: Verify package, label, and APK signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          BADGING="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.bpay.test'"
+          printf '%s\n' "$BADGING" | grep -F "application-label:'BPay Test'"
+          printf '%s\n' "$BADGING" | head -n 3
+          sha256sum "$APK"
+      - name: Upload BPay Test APK
         uses: actions/upload-artifact@v4
         with:
-          name: bilpay-staging-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: BPay-Test-1.3.4-APK
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
