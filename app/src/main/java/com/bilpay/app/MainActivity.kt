@@ -453,25 +453,27 @@ class MainActivity : Activity() {
             inputType = android.text.InputType.TYPE_CLASS_PHONE
             setSingleLine(true)
         }
-        val password = EditText(this).apply {
-            hint = if (register) "পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)" else "পাসওয়ার্ড"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val pin = EditText(this).apply {
+            hint = "৫ সংখ্যার PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
             setSingleLine(true)
         }
-        val confirmPassword = EditText(this).apply {
-            hint = "পাসওয়ার্ড আবার লিখুন"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val confirmPin = EditText(this).apply {
+            hint = "PIN আবার লিখুন"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
             setSingleLine(true)
         }
-        val showPassword = CheckBox(this).apply { text = "পাসওয়ার্ড দেখান" }
-        showPassword.setOnCheckedChangeListener { _, checked ->
+        val showPin = CheckBox(this).apply { text = "PIN দেখান" }
+        showPin.setOnCheckedChangeListener { _, checked ->
             val method = if (checked) null else PasswordTransformationMethod.getInstance()
-            password.transformationMethod = method
-            if (register) confirmPassword.transformationMethod = method
-            password.setSelection(password.text.length)
-            if (register) confirmPassword.setSelection(confirmPassword.text.length)
+            pin.transformationMethod = method
+            if (register) confirmPin.transformationMethod = method
+            pin.setSelection(pin.text.length)
+            if (register) confirmPin.setSelection(confirmPin.text.length)
         }
         val terms = CheckBox(this).apply {
             text = "আমি BPay-এর শর্তাবলি ও গোপনীয়তা নীতিতে সম্মত"
@@ -489,9 +491,9 @@ class MainActivity : Activity() {
         }
         if (register) form.addView(fullName)
         form.addView(phone)
-        form.addView(password)
-        if (register) form.addView(confirmPassword)
-        form.addView(showPassword)
+        form.addView(pin)
+        if (register) form.addView(confirmPin)
+        form.addView(showPin)
         if (register) {
             form.addView(terms)
             form.addView(termsLinks)
@@ -506,20 +508,19 @@ class MainActivity : Activity() {
                 dialog.setOnShowListener {
                     dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val mobile = normalizeBdPhone(phone.text.toString())
-                        val pass = password.text.toString()
+                        val pinValue = pin.text.toString()
                         val nameValue = fullName.text.toString().trim()
-                        val confirmValue = confirmPassword.text.toString()
+                        val confirmValue = confirmPin.text.toString()
                         val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
                         val invalidName = register && (nameValue.length !in 2..80)
-                        val shortPassword = register && pass.length < 10
-                        val mismatch = register && pass != confirmValue
+                        val invalidPin = !pinValue.matches(Regex("^[0-9]{5}$"))
+                        val mismatch = register && pinValue != confirmValue
                         val missingTerms = register && !terms.isChecked
                         val validationMessage = when {
                             invalidName -> "আপনার পূর্ণ নাম ২ থেকে ৮০ অক্ষরের মধ্যে লিখুন।"
                             invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
-                            pass.isBlank() -> "পাসওয়ার্ড লিখুন।"
-                            shortPassword -> "পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
-                            mismatch -> "দুইবার দেওয়া পাসওয়ার্ড মিলছে না।"
+                            invalidPin -> "ঠিক ৫ সংখ্যার PIN লিখুন।"
+                            mismatch -> "দুইবার দেওয়া PIN মিলছে না।"
                             missingTerms -> "অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।"
                             else -> ""
                         }
@@ -536,7 +537,7 @@ class MainActivity : Activity() {
                             var message = "সার্ভারে সংযোগ করা যায়নি।"
                             var ok = false
                             try {
-                                val endpoint = if (register) "/api/v1/auth/register" else "/api/v1/auth/login"
+                                val endpoint = if (register) "/api/v1/auth/pin/register" else "/api/v1/auth/pin/login"
                                 val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + endpoint).openConnection() as HttpURLConnection).apply {
                                     requestMethod = "POST"
                                     connectTimeout = 90000
@@ -546,7 +547,7 @@ class MainActivity : Activity() {
                                 }
                                 val body = JSONObject().apply {
                                     put("phone", mobile)
-                                    put("password", pass)
+                                    put("pin", pinValue)
                                     if (register) {
                                         put("full_name", nameValue)
                                         put("terms_accepted", true)
