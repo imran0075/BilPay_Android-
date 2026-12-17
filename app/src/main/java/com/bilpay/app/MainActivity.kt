@@ -3,6 +3,7 @@ package com.bilpay.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import android.text.method.PasswordTransformationMethod
@@ -20,6 +21,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : Activity() {
+    private var pickedNidFront: Uri? = null
+    private var pickedNidBack: Uri? = null
     private var homeBalance: String? = null
     private var homeBalanceVisible = false
     private var homeBalanceLoading = false
@@ -108,6 +111,13 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Android, retained for the ZXing scanner result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 5201 || requestCode == 5202) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                if (requestCode == 5201) pickedNidFront = data.data else pickedNidBack = data.data
+                showInfo("NID ছবি নির্বাচন", if (requestCode == 5201) "NID-এর সামনের ছবি নির্বাচন হয়েছে।" else "NID-এর পেছনের ছবি নির্বাচন হয়েছে।")
+            }
+            return
+        }
         val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (result != null) {
             if (result.contents.isNullOrBlank()) {
@@ -479,6 +489,9 @@ class MainActivity : Activity() {
             text = "আমি BPay-এর শর্তাবলি ও গোপনীয়তা নীতিতে সম্মত"
             textSize = 14f
         }
+        val nidFrontButton = Button(this).apply { text = "NID-এর সামনের ছবি নির্বাচন"; setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "image/*" }, 5201) } }
+        val nidBackButton = Button(this).apply { text = "NID-এর পেছনের ছবি নির্বাচন"; setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "image/*" }, 5202) } }
+        val nidHint = text("JPG, PNG বা WebP; প্রতিটি সর্বোচ্চ ৫ MB। জমা হলে KYC Pending থাকবে।", 12f, muted)
         val termsLinks = text("শর্তাবলি ও গোপনীয়তা নীতি পড়ুন", 13f, green).apply {
             setPadding(0, dp(4), 0, dp(8))
             setOnClickListener {
@@ -495,6 +508,9 @@ class MainActivity : Activity() {
         if (register) form.addView(confirmPin)
         form.addView(showPin)
         if (register) {
+            form.addView(nidFrontButton)
+            form.addView(nidBackButton)
+            form.addView(nidHint)
             form.addView(terms)
             form.addView(termsLinks)
         }
@@ -521,6 +537,8 @@ class MainActivity : Activity() {
                             invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
                             invalidPin -> "ঠিক ৫ সংখ্যার PIN লিখুন।"
                             mismatch -> "দুইবার দেওয়া PIN মিলছে না।"
+                            register && pickedNidFront == null -> "NID-এর সামনের ছবি নির্বাচন করুন।"
+                            register && pickedNidBack == null -> "NID-এর পেছনের ছবি নির্বাচন করুন।"
                             missingTerms -> "অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।"
                             else -> ""
                         }
@@ -560,10 +578,16 @@ class MainActivity : Activity() {
                                 connection.disconnect()
                                 val json = JSONObject(response)
                                 if (code in 200..299 && json.has("access_token")) {
-                                    securePrefs().edit().putString("access_token", json.getString("access_token"))
+                                    val sessionToken = json.getString("access_token")
+                                    securePrefs().edit().putString("access_token", sessionToken)
                                         .putString("account_phone", mobile).apply()
                                     ok = true
-                                    message = "আপনার অ্যাকাউন্ট সফলভাবে " + if (register) "তৈরি হয়েছে।" else "লগইন হয়েছে।"
+                                    message = if (register) {
+                                        val frontUploaded = uploadKycDocument(sessionToken, "nid_front", pickedNidFront!!)
+                                        val backUploaded = uploadKycDocument(sessionToken, "nid_back", pickedNidBack!!)
+                                        if (frontUploaded && backUploaded) "আপনার অ্যাকাউন্ট তৈরি হয়েছে। NID নথি জমা হয়েছে; KYC Pending।"
+                                        else "অ্যাকাউন্ট তৈরি হয়েছে, কিন্তু NID আপলোড সম্পন্ন হয়নি। নিরাপদ স্টোরেজ কনফিগার হলে আবার আপলোড করুন।"
+                                    } else "আপনার অ্যাকাউন্টে লগইন হয়েছে।"
                                 } else {
                                     val detail = json.opt("detail")
                                     message = if (detail is String) detail else "অনুরোধটি সম্পন্ন হয়নি (HTTP $code)।"
@@ -584,6 +608,39 @@ class MainActivity : Activity() {
                 }
                 dialog.show()
             }
+    }
+
+    private fun uploadKycDocument(token: String, documentType: String, uri: Uri): Boolean {
+        return try {
+            val mime = contentResolver.getType(uri) ?: return false
+            if (mime !in setOf("image/jpeg", "image/png", "image/webp")) return false
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return false
+            if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) return false
+            val boundary = "BPayKyc" + System.currentTimeMillis().toString()
+            val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + "/api/v1/kyc/documents/" + documentType).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+            connection.outputStream.use { out ->
+                out.write("--$boundary\\r\\n".toByteArray())
+                out.write("Content-Disposition: form-data; name=\\\"file\\\"; filename=\\\"$documentType\\\"\\r\\n".toByteArray())
+                out.write("Content-Type: $mime\\r\\n\\r\\n".toByteArray())
+                out.write(bytes)
+                out.write("\\r\\n--$boundary--\\r\\n".toByteArray())
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            connection.disconnect()
+            code in 200..299 && JSONObject(response).optBoolean("ok", false)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun showSupport() {
