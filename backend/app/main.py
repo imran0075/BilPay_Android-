@@ -126,15 +126,9 @@ password_hasher = PasswordHash.recommended()
 
 def _secret_bytes(name: str) -> bytes:
     raw = os.getenv(name, "").strip()
-    if not raw:
-        raise RuntimeError(f"{name} must be configured")
-    try:
-        decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
-    except Exception as exc:
-        raise RuntimeError(f"{name} must be URL-safe base64") from exc
-    if len(decoded) != 32:
-        raise RuntimeError(f"{name} must decode to exactly 32 bytes")
-    return decoded
+    if len(raw) < 32:
+        raise RuntimeError(f"{name} must contain at least 32 random characters")
+    return hashlib.sha256(raw.encode("utf-8")).digest()
 
 def encrypt_nid(nid: str) -> str:
     nonce = os.urandom(12)
