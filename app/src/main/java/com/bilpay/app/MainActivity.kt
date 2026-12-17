@@ -327,17 +327,17 @@ class MainActivity : Activity() {
     private fun showChangePassword(token: String) {
         val current = EditText(this).apply {
             hint = "বর্তমান পাসওয়ার্ড"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
         val next = EditText(this).apply {
             hint = "নতুন পাসওয়ার্ড (৫ সংখ্যার)"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
         val confirm = EditText(this).apply {
             hint = "নতুন পাসওয়ার্ড আবার লিখুন"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
         val wrap = LinearLayout(this).apply {
@@ -455,13 +455,13 @@ class MainActivity : Activity() {
         }
         val password = EditText(this).apply {
             hint = if (register) "পাসওয়ার্ড (৫ সংখ্যার)" else "পাসওয়ার্ড (৫ অথবা পুরোনো ১০ সংখ্যা)"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
             setSingleLine(true)
         }
         val confirmPassword = EditText(this).apply {
             hint = "পাসওয়ার্ড আবার লিখুন"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
             setSingleLine(true)
         }
