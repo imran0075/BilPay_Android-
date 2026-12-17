@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from pwdlib import PasswordHash
-from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean, text
+from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean, text, inspect as sqlalchemy_inspect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
 
@@ -198,8 +198,12 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     # Add registration-consent columns safely for databases created by earlier app versions.
     with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted BOOLEAN NOT NULL DEFAULT FALSE"))
-        connection.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ"))
+        user_columns = {column["name"] for column in sqlalchemy_inspect(connection).get_columns("users")}
+        if "terms_accepted" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN terms_accepted BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "terms_accepted_at" not in user_columns:
+            timestamp_type = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN terms_accepted_at {timestamp_type}"))
     with SessionLocal() as db:
         # Retire all legacy demo balances. They were never real customer funds.
         db.query(Wallet).filter(Wallet.mode != "LIVE").update(
