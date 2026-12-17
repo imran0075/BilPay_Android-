@@ -3,6 +3,7 @@ import uuid
 import hmac
 import hashlib
 import base64
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import httpx
 from contextlib import asynccontextmanager
@@ -38,6 +39,12 @@ class User(Base):
     phone: Mapped[str] = mapped_column(String(11), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(80), default="")
+    nid_ciphertext: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    nid_digest: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    verification_status: Mapped[str] = mapped_column(String(20), default="PENDING")
+    verification_reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_reviewer_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    verification_note: Mapped[str] = mapped_column(String(250), default="")
     terms_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     terms_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -180,6 +187,26 @@ def get_db():
         db.close()
 
 password_hasher = PasswordHash.recommended()
+
+def _secret_bytes(name: str) -> bytes:
+    raw = os.getenv(name, "").strip()
+    if len(raw) < 32:
+        raise RuntimeError(f"{name} must contain at least 32 random characters")
+    return hashlib.sha256(raw.encode("utf-8")).digest()
+
+def encrypt_nid(nid: str) -> str:
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(_secret_bytes("BPAY_NID_ENCRYPTION_KEY")).encrypt(nonce, nid.encode("utf-8"), None)
+    return base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
+
+def decrypt_nid(value: str) -> str:
+    raw = base64.urlsafe_b64decode(value.encode("ascii"))
+    return AESGCM(_secret_bytes("BPAY_NID_ENCRYPTION_KEY")).decrypt(raw[:12], raw[12:], None).decode("utf-8")
+
+def nid_digest(nid: str) -> str:
+    key = _secret_bytes("BPAY_NID_HASH_KEY")
+    return hmac.new(key, nid.encode("utf-8"), hashlib.sha256).hexdigest()
+
 def jwt_secret():
     secret = os.getenv("BILPAY_JWT_SECRET", "")
     if len(secret) < 32:
@@ -219,14 +246,27 @@ def record_admin_action(db: Session, admin: User, action: str, target: str = "",
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
-    # Add registration-consent columns safely for databases created by earlier app versions.
+    # Additive migration for NID verification and consent on existing databases.
     with engine.begin() as connection:
         user_columns = {column["name"] for column in sqlalchemy_inspect(connection).get_columns("users")}
-        if "terms_accepted" not in user_columns:
-            connection.execute(text("ALTER TABLE users ADD COLUMN terms_accepted BOOLEAN NOT NULL DEFAULT FALSE"))
-        if "terms_accepted_at" not in user_columns:
-            timestamp_type = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
-            connection.execute(text(f"ALTER TABLE users ADD COLUMN terms_accepted_at {timestamp_type}"))
+        timestamp_type = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
+        columns = [
+            ("nid_ciphertext", "VARCHAR(512)"),
+            ("nid_digest", "VARCHAR(64)"),
+            ("verification_status", "VARCHAR(20) NOT NULL DEFAULT 'PENDING'"),
+            ("verification_reviewed_at", timestamp_type),
+            ("verification_reviewer_id", "INTEGER"),
+            ("verification_note", "VARCHAR(250) NOT NULL DEFAULT ''"),
+            ("terms_accepted", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("terms_accepted_at", timestamp_type),
+        ]
+        for column_name, column_type in columns:
+            if column_name not in user_columns:
+                if engine.dialect.name == "sqlite":
+                    connection.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {column_name} {column_type}")
+                else:
+                    connection.exec_driver_sql(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {column_name} {column_type}")
+        connection.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_nid_digest ON users (nid_digest)")
     with SessionLocal() as db:
         # Retire all legacy demo balances. They were never real customer funds.
         db.query(Wallet).filter(Wallet.mode != "LIVE").update(
@@ -259,17 +299,19 @@ PROVIDERS = [{"id":x,"name":n,"status":"awaiting_merchant_api"} for x,n in [("bk
 
 class RegisterRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(pattern=r"^[0-9]{5}$")
     full_name: str = Field(min_length=2, max_length=80)
-    terms_accepted: bool = False
+    nid_number: str = Field(pattern=r"^(?:[0-9]{10}|[0-9]{13}|[0-9]{17})$")
+    nid_consent: bool
 class LoginRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
-    password: str = Field(min_length=1, max_length=128)
+    password: str = Field(pattern=r"^[0-9]{5}$")
 class UserOut(BaseModel):
     id: int
     phone: str
     full_name: str
     is_admin: bool = False
+    verification_status: str
     model_config = ConfigDict(from_attributes=True)
 class AuthOut(BaseModel):
     access_token: str
@@ -278,8 +320,8 @@ class AuthOut(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=80)
 class PasswordChangeRequest(BaseModel):
-    current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=10, max_length=128)
+    current_password: str = Field(pattern=r"^[0-9]{5}$")
+    new_password: str = Field(pattern=r"^[0-9]{5}$")
 class PaymentIntentRequest(BaseModel):
     service_id: str = Field(min_length=2, max_length=40)
     provider_id: str = Field(min_length=2, max_length=30)
@@ -310,6 +352,11 @@ class InternalWalletTransferRequest(BaseModel):
 class SandboxTransferRequest(BaseModel):
     recipient_phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     amount: Decimal = Field(gt=0, le=Decimal("10000"), max_digits=7, decimal_places=2)
+    password: str = Field(pattern=r"^[0-9]{5}$")
+
+class NIDReviewRequest(BaseModel):
+    decision: Literal["APPROVED", "REJECTED"]
+    note: str = Field(default="", max_length=250)
 
 def sandbox_enabled():
     if os.getenv("BILPAY_SANDBOX_LEDGER_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
@@ -384,14 +431,24 @@ def register(payload:RegisterRequest, db:Session=Depends(get_db)):
     full_name = payload.full_name.strip()
     if len(full_name) < 2:
         raise HTTPException(status_code=422, detail="আপনার পূর্ণ নাম লিখুন।")
-    if not payload.terms_accepted:
-        raise HTTPException(status_code=400, detail="অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।")
+    if not payload.nid_consent:
+        raise HTTPException(status_code=400, detail="NID তথ্য যাচাইয়ের সম্মতি প্রয়োজন।")
     if db.scalar(select(User).where(User.phone==payload.phone)):
         raise HTTPException(status_code=409,detail="এই মোবাইল নম্বর দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
+    try:
+        digest = nid_digest(payload.nid_number)
+        encrypted = encrypt_nid(payload.nid_number)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="NID নিরাপত্তা কনফিগারেশন সম্পন্ন হয়নি; নিবন্ধন সাময়িক বন্ধ।") from exc
+    if db.scalar(select(User).where(User.nid_digest==digest)):
+        raise HTTPException(status_code=409, detail="এই NID দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
     user=User(
         phone=payload.phone,
         password_hash=password_hasher.hash(payload.password),
         full_name=full_name,
+        nid_ciphertext=encrypted,
+        nid_digest=digest,
+        verification_status="PENDING",
         terms_accepted=True,
         terms_accepted_at=datetime.now(timezone.utc)
     )
@@ -953,6 +1010,39 @@ def admin_overview(admin: User = Depends(admin_user), db: Session = Depends(get_
         "live_transactions_enabled": False,
         "message": "এটি প্রশাসনিক পর্যবেক্ষণ; এখান থেকে বাস্তব অর্থ লেনদেন করা যায় না।"
     }
+
+@app.get("/api/v1/admin/nid/pending")
+def admin_pending_nid(admin: User = Depends(admin_user), db: Session = Depends(get_db), limit: int = 50):
+    limit = max(1, min(limit, 100))
+    rows = db.scalars(select(User).where(User.verification_status == "PENDING").order_by(User.created_at.asc()).limit(limit)).all()
+    items = []
+    for item in rows:
+        try:
+            nid_value = decrypt_nid(item.nid_ciphertext) if item.nid_ciphertext else ""
+        except Exception:
+            nid_value = ""
+        items.append({"user_id": item.id, "phone": item.phone, "full_name": item.full_name,
+                      "nid_number": nid_value, "verification_status": item.verification_status,
+                      "created_at": item.created_at.isoformat()})
+    record_admin_action(db, admin, "view_pending_nid", "nid", f"Viewed {len(items)} pending NID submissions")
+    return {"items": items, "manual_review_only": True}
+
+@app.post("/api/v1/admin/nid/{user_id}/review")
+def admin_review_nid(user_id: int, payload: NIDReviewRequest, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="অ্যাকাউন্ট পাওয়া যায়নি।")
+    if target.verification_status != "PENDING":
+        raise HTTPException(status_code=409, detail="এই NID আবেদনটি আগে পর্যালোচনা করা হয়েছে।")
+    target.verification_status = payload.decision
+    target.verification_reviewed_at = datetime.now(timezone.utc)
+    target.verification_reviewer_id = admin.id
+    target.verification_note = payload.note.strip()
+    db.add(AdminAuditLog(admin_user_id=admin.id, action="nid_" + payload.decision.lower(),
+                         target=str(target.id), details="Manual NID review; note=" + payload.note.strip()[:180]))
+    db.commit()
+    return {"user_id": target.id, "verification_status": target.verification_status,
+            "reviewed_at": target.verification_reviewed_at.isoformat(), "manual_review_only": True}
 
 @app.get("/api/v1/admin/users")
 def admin_users(admin: User = Depends(admin_user), db: Session = Depends(get_db), limit: int = 50):
