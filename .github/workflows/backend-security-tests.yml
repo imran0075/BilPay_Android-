@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - security/authenticated-payment-intent
+      - feature/bpay-test-from-134
     paths:
       - "backend/**"
       - ".github/workflows/backend-security-tests.yml"
