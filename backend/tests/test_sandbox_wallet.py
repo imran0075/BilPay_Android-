@@ -15,8 +15,8 @@ def register(client, prefix="017"):
     phone = prefix + str(uuid4().int % 100_000_000).zfill(8)
     nid = str(uuid4().int % 10_000_000_000).zfill(10)
     response = client.post("/api/v1/auth/register", json={
-        "phone": phone, "password": "test-password-123", "full_name": "Sandbox User",
-        "nid_number": nid, "transaction_pin": "12345", "nid_consent": True
+        "phone": phone, "password": "12345", "full_name": "Sandbox User",
+        "nid_number": nid, "nid_consent": True
     })
     assert response.status_code == 200
     return phone, {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -52,7 +52,7 @@ def test_free_internal_sandbox_transfer_and_idempotency(monkeypatch):
         assert grant.json()["real_money"] is False
         assert grant.json()["redeemable"] is False
 
-        transfer_payload = {"recipient_phone": recipient_phone, "amount": "500.00", "transaction_pin": "12345"}
+        transfer_payload = {"recipient_phone": recipient_phone, "amount": "500.00"}
         headers = {**sender_headers, "Idempotency-Key": "sandbox-transfer-unique-001"}
         sent = client.post("/api/v1/sandbox/transfers/internal", headers=headers, json=transfer_payload)
         replay = client.post("/api/v1/sandbox/transfers/internal", headers=headers, json=transfer_payload)
