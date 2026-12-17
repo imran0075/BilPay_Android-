@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     private fun checkForUpdate() {
         Thread {
             try {
-                val connection = (URL("https://raw.githubusercontent.com/imran0075/BilPay_Android-/main/version.json").openConnection() as HttpURLConnection).apply {
+                val connection = (URL("https://raw.githubusercontent.com/imran0075/BPay_Android-/main/version.json").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10000
                     readTimeout = 10000
                     setRequestProperty("Cache-Control", "no-cache")
@@ -61,7 +61,7 @@ class MainActivity : Activity() {
                 if (latestCode > BuildConfig.VERSION_CODE && apkUrl.startsWith("https://") && apkSha256.matches(Regex("^[a-f0-9]{64}$"))) {
                     runOnUiThread {
                         android.app.AlertDialog.Builder(this)
-                            .setTitle("নতুন BilPay আপডেট")
+                            .setTitle("নতুন BPay আপডেট")
                             .setMessage("নতুন সংস্করণ $latestName পাওয়া গেছে। আপডেট ডাউনলোড করে ইনস্টল করতে পারবেন।")
                             .setNegativeButton("পরে", null)
                             .setPositiveButton("আপডেট করুন") { _, _ -> downloadUpdate(apkUrl, apkSha256) }
@@ -77,7 +77,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateApkFile(): File =
-        File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "BilPay-update.apk")
+        File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "BPay-update.apk")
 
     private fun ensureDownloadReceiver() {
         if (downloadReceiver != null) return
@@ -104,11 +104,11 @@ class MainActivity : Activity() {
             updateApkFile().delete()
             updateState.edit().putBoolean("apk_ready", false).putString("expected_sha256", expectedSha256).apply()
             val request = DownloadManager.Request(Uri.parse(apkUrl))
-                .setTitle("BilPay আপডেট")
+                .setTitle("BPay আপডেট")
                 .setDescription("নতুন সংস্করণ ডাউনলোড হচ্ছে")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "BilPay-update.apk")
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "BPay-update.apk")
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val downloadId = manager.enqueue(request)
             updateState.edit().putLong("download_id", downloadId).apply()
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             if (!permissionSettingsOpened) {
                 permissionSettingsOpened = true
-                Toast.makeText(this, "BilPay-এর জন্য APK ইনস্টল করার অনুমতি চালু করুন।", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "BPay-এর জন্য APK ইনস্টল করার অনুমতি চালু করুন।", Toast.LENGTH_LONG).show()
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
                 } catch (_: Exception) {
@@ -205,7 +205,7 @@ class MainActivity : Activity() {
             startActivity(installIntent)
         } catch (_: Exception) {
             installerLaunched = false
-            Toast.makeText(this, "ইনস্টলার খোলা যায়নি। Settings থেকে BilPay-এর unknown-app install অনুমতি চালু করুন।", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "ইনস্টলার খোলা যায়নি। Settings থেকে BPay-এর unknown-app install অনুমতি চালু করুন।", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -237,7 +237,7 @@ class MainActivity : Activity() {
             lower == "প্রোফাইল" -> showProfile()
             lower == "পরীক্ষামূলক ওয়ালেট" -> showSandboxWallet()
             lower == "সাপোর্ট" || lower == "সহায়তা" -> showSupport()
-            lower == "হোম" -> showInfo("BilPay", "আপনি BilPay-এর হোম স্ক্রিনে আছেন।")
+            lower == "হোম" -> showInfo("BPay", "আপনি BPay-এর হোম স্ক্রিনে আছেন।")
             lower == "হিসাব" || lower == "লেনদেন" -> showHistory()
             lower.contains("বিদ্যুৎ") || lower.contains("পানি") || lower.contains("গ্যাস") ||
                 lower.contains("ইন্টারনেট") || lower.contains("টিভি") || lower.contains("টেলিফোন") ||
@@ -313,7 +313,7 @@ class MainActivity : Activity() {
                 }
                 val labels = items.distinct().toTypedArray()
                 android.app.AlertDialog.Builder(this)
-                    .setTitle("BilPay • সকল সেবা")
+                    .setTitle("BPay • সকল সেবা")
                     .setItems(labels) { _, which -> action(labels[which]) }
                     .setNegativeButton("বন্ধ", null)
                     .show()
@@ -334,7 +334,7 @@ class MainActivity : Activity() {
         val token = prefs.getString("access_token", null)
         if (token.isNullOrBlank()) {
             android.app.AlertDialog.Builder(this)
-                .setTitle("BilPay অ্যাকাউন্ট")
+                .setTitle("BPay অ্যাকাউন্ট")
                 .setItems(arrayOf("লগইন", "নতুন অ্যাকাউন্ট তৈরি")) { _, which -> showAuthForm(which == 1) }
                 .setNegativeButton("বন্ধ", null).show()
             return
@@ -345,7 +345,7 @@ class MainActivity : Activity() {
             show()
         }
         Thread {
-            var title = "BilPay অ্যাকাউন্ট"
+            var title = "BPay অ্যাকাউন্ট"
             var message = "প্রোফাইল তথ্য পাওয়া যায়নি।"
             var profileName = "নাম দেওয়া হয়নি"
             var profilePhone = ""
@@ -366,7 +366,7 @@ class MainActivity : Activity() {
                     val user = JSONObject(body)
                     profileName = user.optString("full_name").ifBlank { "নাম দেওয়া হয়নি" }
                     profilePhone = user.optString("phone")
-                    message = "নাম: $profileName\\nমোবাইল: $profilePhone\\nঅ্যাকাউন্ট ID: " + user.optInt("id") + "\\n\\nতথ্য সরাসরি BilPay সার্ভার থেকে এসেছে।\\nওয়ালেট ও আর্থিক লেনদেনের সুবিধা বাস্তব লেজার ও অনুমোদিত অংশীদার API যুক্ত হওয়ার পর চালু হবে."
+                    message = "নাম: $profileName\\nমোবাইল: $profilePhone\\nঅ্যাকাউন্ট ID: " + user.optInt("id") + "\\n\\nতথ্য সরাসরি BPay সার্ভার থেকে এসেছে।\\nওয়ালেট ও আর্থিক লেনদেনের সুবিধা বাস্তব লেজার ও অনুমোদিত অংশীদার API যুক্ত হওয়ার পর চালু হবে."
                 } else if (code == 401) {
                     sessionExpired = true
                     title = "আবার লগইন করুন"
@@ -391,7 +391,7 @@ class MainActivity : Activity() {
                         .setNegativeButton("বন্ধ", null)
                         .setPositiveButton("লগআউট") { _, _ ->
                             prefs.edit().clear().apply()
-                            showInfo("লগআউট হয়েছে", "এই ফোন থেকে আপনার BilPay অ্যাকাউন্ট বিচ্ছিন্ন করা হয়েছে।")
+                            showInfo("লগআউট হয়েছে", "এই ফোন থেকে আপনার BPay অ্যাকাউন্ট বিচ্ছিন্ন করা হয়েছে।")
                         }.show()
                 }
             }
@@ -556,29 +556,39 @@ class MainActivity : Activity() {
     private fun showAuthForm(register: Boolean) {
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         val fullName = EditText(this).apply { hint = "আপনার পূর্ণ নাম লিখুন" }
-        val termsConsent = android.widget.CheckBox(this).apply { text = "আমি শর্তাবলি ও গোপনীয়তা নীতিতে সম্মত" }
+        val termsConsent = android.widget.CheckBox(this).apply { text = "আমি শর্তাবলি ও NID তথ্য যাচাইয়ের সম্মতিতে রাজি" }
+        val nid = EditText(this).apply { hint = "জাতীয় পরিচয়পত্র নম্বর"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        val transactionPin = EditText(this).apply {
+            hint = "৫ সংখ্যার Transaction PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
         val phone = EditText(this).apply { hint = "মোবাইল নম্বর (01XXXXXXXXX)"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
         val password = EditText(this).apply {
             hint = if (register) "পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)" else "পাসওয়ার্ড"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
-        if (register) { form.addView(fullName); form.addView(termsConsent) }
+        if (register) { form.addView(fullName); form.addView(nid); form.addView(transactionPin); form.addView(termsConsent) }
         form.addView(phone); form.addView(password)
         android.app.AlertDialog.Builder(this)
             .setTitle(if (register) "নতুন BPay অ্যাকাউন্ট" else "BPay লগইন")
-            .setMessage("মোবাইল নম্বর ও পূর্ণ নাম দিয়ে অ্যাকাউন্ট খুলুন। পাসওয়ার্ড কাউকে দেবেন না।")
+            .setMessage(if (register) "মোবাইল, নাম, NID, পাসওয়ার্ড ও ৫ সংখ্যার Transaction PIN দিয়ে নিবন্ধন করুন। NID ম্যানুয়ালি যাচাই হবে।" else "মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন।")
             .setView(form)
             .setNegativeButton("বাতিল", null)
             .setPositiveButton(if (register) "অ্যাকাউন্ট তৈরি" else "লগইন") { _, _ ->
                 val mobile = normalizeBdPhone(phone.text.toString())
                 val pass = password.text.toString()
                 val nameValue = fullName.text.toString().trim()
+                val nidValue = nid.text.toString().filter { it.isDigit() }
+                val pinValue = transactionPin.text.toString()
                 val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
                 val shortRegistrationPassword = register && pass.length < 10
                 val invalidName = register && nameValue.length < 2
+                val invalidNid = register && !nidValue.matches(Regex("^(10|13|17)\\d{0,0}$")) && nidValue.length !in listOf(10, 13, 17)
+                val invalidPin = register && !pinValue.matches(Regex("^\\d{5}$"))
                 val termsNotAccepted = register && !termsConsent.isChecked
-                if (invalidPhone || shortRegistrationPassword || pass.isBlank() || invalidName || termsNotAccepted) {
+                if (invalidPhone || shortRegistrationPassword || pass.isBlank() || invalidName || invalidNid || invalidPin || termsNotAccepted) {
                     val validationMessage = when {
                         invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
                         invalidName -> "আপনার পূর্ণ নাম কমপক্ষে ২ অক্ষরে লিখুন।"
@@ -600,7 +610,12 @@ class MainActivity : Activity() {
                             }
                             val body = JSONObject().apply {
                                 put("phone", mobile); put("password", pass)
-                                if (register) { put("full_name", nameValue); put("terms_accepted", termsConsent.isChecked) }
+                                if (register) {
+                                    put("full_name", nameValue)
+                                    put("nid_number", nidValue)
+                                    put("transaction_pin", pinValue)
+                                    put("nid_consent", termsConsent.isChecked)
+                                }
                             }.toString()
                             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                             val code = connection.responseCode
@@ -629,7 +644,7 @@ class MainActivity : Activity() {
 
     private fun showSupport() {
         showInfo(
-            "BilPay সাপোর্ট",
+            "BPay সাপোর্ট",
             "ইমেইল: imran16102001bd@gmail.com\nমোবাইল: +8801977714371\n\nPIN, OTP বা পাসওয়ার্ড কাউকে জানাবেন না।"
         )
     }
@@ -662,7 +677,7 @@ class MainActivity : Activity() {
     private fun showSandboxWallet() {
         val token = securePrefs().getString("access_token", null)
         if (token.isNullOrBlank()) {
-            showInfo("লগইন প্রয়োজন", "Sandbox Wallet ব্যবহার করতে আগে BilPay অ্যাকাউন্টে লগইন করুন।")
+            showInfo("লগইন প্রয়োজন", "Sandbox Wallet ব্যবহার করতে আগে BPay অ্যাকাউন্টে লগইন করুন।")
             showAuthForm(false)
             return
         }
@@ -706,7 +721,7 @@ class MainActivity : Activity() {
         actions.addView(history, LinearLayout.LayoutParams(0, dp(48), 1f))
         panel.addView(actions)
         android.app.AlertDialog.Builder(this)
-            .setTitle("BilPay Sandbox Wallet")
+            .setTitle("BPay Sandbox Wallet")
             .setView(panel)
             .setPositiveButton("বন্ধ", null)
             .show()
@@ -714,9 +729,14 @@ class MainActivity : Activity() {
 
     private fun showSandboxTransfer(token: String) {
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val phone = EditText(this).apply { hint = "প্রাপকের BilPay নম্বর"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
+        val phone = EditText(this).apply { hint = "প্রাপকের BPay নম্বর"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
         val amount = EditText(this).apply { hint = "পরিমাণ (৳)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
-        form.addView(phone); form.addView(amount)
+        val pin = EditText(this).apply {
+            hint = "৫ সংখ্যার Transaction PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
+        form.addView(phone); form.addView(amount); form.addView(pin)
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Sandbox Send Money")
             .setMessage("ফি ৳০ • শুধু পরীক্ষামূলক ব্যালেন্স স্থানান্তর হবে।")
@@ -729,8 +749,8 @@ class MainActivity : Activity() {
                 val recipient = normalizeBdPhone(phone.text.toString())
                 val value = amount.text.toString().trim()
                 val decimal = value.toBigDecimalOrNull()
-                if (!recipient.matches(Regex("^01[3-9][0-9]{8}$")) || decimal == null || decimal <= java.math.BigDecimal.ZERO || decimal.scale() > 2 || decimal > java.math.BigDecimal("10000")) {
-                    showInfo("তথ্য যাচাই", "সঠিক ১১ সংখ্যার BilPay নম্বর এবং ৳০.০১ থেকে ৳১০,০০০ পর্যন্ত পরিমাণ লিখুন।")
+                if (!recipient.matches(Regex("^01[3-9][0-9]{8}$")) || decimal == null || decimal <= java.math.BigDecimal.ZERO || decimal.scale() > 2 || decimal > java.math.BigDecimal("10000") || !pin.text.toString().matches(Regex("^\\d{5}$"))) {
+                    showInfo("তথ্য যাচাই", "সঠিক প্রাপকের নম্বর, পরিমাণ এবং ৫ সংখ্যার Transaction PIN দিন।")
                     return@setOnClickListener
                 }
                 dialog.dismiss()
@@ -739,7 +759,7 @@ class MainActivity : Activity() {
                     var message = "অনুরোধ সম্পন্ন হয়নি।"
                     var success = false
                     try {
-                        val payload = JSONObject().put("recipient_phone", recipient).put("amount", decimal.setScale(2, java.math.RoundingMode.UNNECESSARY).toPlainString())
+                        val payload = JSONObject().put("recipient_phone", recipient).put("amount", decimal.setScale(2, java.math.RoundingMode.UNNECESSARY).toPlainString()).put("transaction_pin", pin.text.toString())
                         val (code, body) = sandboxRequest("POST", "/api/v1/sandbox/transfers/internal", token, payload, java.util.UUID.randomUUID().toString())
                         val json = JSONObject(body)
                         if (code in 200..299) {
@@ -811,7 +831,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(18), dp(20), dp(26))
         }
 
-        // Compact BilPay brand header aligned to the start side
+        // Compact BPay brand header aligned to the start side
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -820,7 +840,7 @@ class MainActivity : Activity() {
         val mark = ImageView(this).apply {
             setImageResource(R.drawable.bilpay_home_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = "BilPay home logo"
+            contentDescription = "BPay home logo"
         }
         brand.addView(mark, LinearLayout.LayoutParams(dp(38), dp(38)))
         val brandText = LinearLayout(this).apply {
@@ -828,10 +848,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
-        brandText.addView(text("BilPay", 19f, ink, true))
+        brandText.addView(text("BPay", 19f, ink, true))
         brandText.addView(text("ONE APP. ALL SERVICES.", 8f, soft, true).apply { setPadding(0, dp(2), 0, 0) })
         brand.addView(brandText, LinearLayout.LayoutParams(-2, -2))
-        // Keep the BilPay brand on the left and the overflow/settings menu on the right.
+        // Keep the BPay brand on the left and the overflow/settings menu on the right.
         brand.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val moreButton = TextView(this).apply {
             text = "⋮"
@@ -847,7 +867,7 @@ class MainActivity : Activity() {
                 popup.menu.add("সাপোর্ট")
                 popup.setOnMenuItemClickListener { item ->
                     when (item.title.toString()) {
-                         "সেটিংস" -> showInfo("সেটিংস", "BilPay অ্যাকাউন্ট ও নিরাপত্তা সেটিংস। বাস্তব আর্থিক সেবা অনুমোদিত API যুক্ত হওয়ার পর চালু হবে.")
+                         "সেটিংস" -> showInfo("সেটিংস", "BPay অ্যাকাউন্ট ও নিরাপত্তা সেটিংস। বাস্তব আর্থিক সেবা অনুমোদিত API যুক্ত হওয়ার পর চালু হবে.")
                         "প্রোফাইল" -> showProfile()
                         "সাপোর্ট" -> showSupport()
                     }
@@ -873,7 +893,7 @@ class MainActivity : Activity() {
             background = shape(Color.WHITE, 22)
             elevation = dp(3).toFloat()
         }
-        accountCard.addView(text("BILPAY ACCOUNT", 10f, muted, true))
+        accountCard.addView(text("BPAY ACCOUNT", 10f, muted, true))
         accountCard.addView(text("আপনার অ্যাকাউন্ট নিরাপদে ব্যবহার করুন", 17f, dark, true).apply {
             setPadding(0, dp(8), 0, dp(4))
         })
@@ -910,6 +930,8 @@ class MainActivity : Activity() {
         section(page, "বিল পেমেন্ট", "প্রয়োজনীয় সব বিল সহজে পরিশোধ করুন")
         grid(page, listOf("⚡\nবিদ্যুৎ","💧\nপানি","🔥\nগ্যাস","🌐\nইন্টারনেট","📱\nমোবাইল রিচার্জ","📺\nটিভি / DTH","☎\nটেলিফোন","🎓\nশিক্ষা ফি","🏥\nহাসপাতাল","🏛\nসরকারি ফি","🧾\nঅন্যান্য বিল","＋\nআরও সেবা"))
 
+        section(page, "ওয়ালেট ও টাকা লেনদেন", "সেবাগুলো আলাদা রাখা হয়েছে; বাস্তব লেনদেন অনুমোদনসাপেক্ষ")
+        grid(page, listOf("＋\\nAdd Money","⇄\\nSend Money","↓\\nAgent Cash-Out","⇧\\nBank Transfer"))
         section(page, "মোবাইল ফিন্যান্স", "অনুমোদিত পার্টনার যুক্ত হলে সেবাগুলো এখানে দেখাবে")
         val financeNotice = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -951,7 +973,7 @@ class MainActivity : Activity() {
         page.addView(safety, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(22) })
         apiStatus = text("অ্যাকাউন্ট প্রস্তুত • আর্থিক সেবা API সংযুক্তির অপেক্ষায়", 10f, soft).apply { setPadding(dp(3), dp(12), dp(3), 0) }
         page.addView(apiStatus)
-        page.addView(text("BilPay Android v1.3.2", 9f, soft).apply {
+        page.addView(text("BPay Android v1.3.2", 9f, soft).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
         })
