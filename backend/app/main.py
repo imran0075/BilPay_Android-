@@ -32,6 +32,9 @@ class User(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     phone: Mapped[str] = mapped_column(String(11), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    pin_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    pin_failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pin_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     full_name: Mapped[str] = mapped_column(String(80), default="")
     terms_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     terms_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -199,6 +202,13 @@ async def lifespan(app: FastAPI):
     # Add registration-consent columns safely for databases created by earlier app versions.
     with engine.begin() as connection:
         user_columns = {column["name"] for column in sqlalchemy_inspect(connection).get_columns("users")}
+        if "pin_hash" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN pin_hash VARCHAR(255)"))
+        if "pin_failed_attempts" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN pin_failed_attempts INTEGER NOT NULL DEFAULT 0"))
+        if "pin_locked_until" not in user_columns:
+            timestamp_type = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN pin_locked_until {timestamp_type}"))
         if "terms_accepted" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN terms_accepted BOOLEAN NOT NULL DEFAULT FALSE"))
         if "terms_accepted_at" not in user_columns:
@@ -233,6 +243,15 @@ SERVICES = [
  {"id":"government","name":"সরকারি ফি","category":"bill","enabled":False},
 ]
 PROVIDERS = [{"id":x,"name":n,"status":"awaiting_merchant_api"} for x,n in [("bkash","bKash"),("nagad","Nagad"),("rocket","Rocket"),("upay","Upay")]]
+
+class PinRegisterRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    pin: str = Field(pattern=r"^[0-9]{5}$")
+    full_name: str = Field(min_length=2, max_length=80)
+    terms_accepted: bool = False
+class PinLoginRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    pin: str = Field(pattern=r"^[0-9]{5}$")
 
 class RegisterRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
@@ -340,6 +359,61 @@ def services(db: Session = Depends(get_db)):
 @app.get("/api/v1/providers")
 def providers():
     return {"items":PROVIDERS,"live_transactions_enabled":False,"message":"প্রতিটি সেবার অনুমোদিত API সংযোগ সম্পন্ন হলে চালু হবে।"}
+
+@app.post("/api/v1/auth/pin/register", response_model=AuthOut)
+def pin_register(payload: PinRegisterRequest, db: Session = Depends(get_db)):
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(status_code=422, detail="আপনার পূর্ণ নাম লিখুন।")
+    if not payload.terms_accepted:
+        raise HTTPException(status_code=400, detail="অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।")
+    if db.scalar(select(User).where(User.phone == payload.phone)):
+        raise HTTPException(status_code=409, detail="এই মোবাইল নম্বর দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
+    hashed_pin = password_hasher.hash(payload.pin)
+    user = User(
+        phone=payload.phone,
+        password_hash=hashed_pin,
+        pin_hash=hashed_pin,
+        full_name=full_name,
+        terms_accepted=True,
+        terms_accepted_at=datetime.now(timezone.utc),
+        pin_failed_attempts=0,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return AuthOut(access_token=issue_token(user.id), user=user)
+
+
+@app.post("/api/v1/auth/pin/login", response_model=AuthOut)
+def pin_login(payload: PinLoginRequest, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.phone == payload.phone))
+    generic_error = "মোবাইল নম্বর অথবা PIN সঠিক নয়।"
+    if user is None:
+        raise HTTPException(status_code=401, detail=generic_error)
+    now = datetime.now(timezone.utc)
+    locked_until = user.pin_locked_until
+    if locked_until is not None:
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(status_code=429, detail="অনেকবার ভুল PIN দেওয়া হয়েছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।")
+        user.pin_locked_until = None
+        user.pin_failed_attempts = 0
+    if not user.pin_hash:
+        db.commit()
+        raise HTTPException(status_code=409, detail="এই পুরোনো অ্যাকাউন্টে PIN সেট করা নেই। নিরাপদ PIN পুনঃসেট প্রক্রিয়া প্রয়োজন।")
+    if not password_hasher.verify(payload.pin, user.pin_hash):
+        user.pin_failed_attempts = (user.pin_failed_attempts or 0) + 1
+        if user.pin_failed_attempts >= 5:
+            user.pin_locked_until = now + timedelta(minutes=15)
+        db.commit()
+        raise HTTPException(status_code=401, detail=generic_error)
+    user.pin_failed_attempts = 0
+    user.pin_locked_until = None
+    db.commit()
+    return AuthOut(access_token=issue_token(user.id), user=user)
+
 
 @app.post("/api/v1/auth/register", response_model=AuthOut)
 def register(payload:RegisterRequest, db:Session=Depends(get_db)):
