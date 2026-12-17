@@ -439,77 +439,150 @@ class MainActivity : Activity() {
     }
 
     private fun showAuthForm(register: Boolean) {
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val fullName = EditText(this).apply { hint = "আপনার নাম (ঐচ্ছিক)" }
-        val phone = EditText(this).apply { hint = "মোবাইল নম্বর (01XXXXXXXXX)"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val fullName = EditText(this).apply {
+            hint = "পূর্ণ নাম"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        }
+        val phone = EditText(this).apply {
+            hint = "মোবাইল নম্বর (01XXXXXXXXX)"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            setSingleLine(true)
+        }
         val password = EditText(this).apply {
             hint = if (register) "পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)" else "পাসওয়ার্ড"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine(true)
+        }
+        val confirmPassword = EditText(this).apply {
+            hint = "পাসওয়ার্ড আবার লিখুন"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine(true)
+        }
+        val showPassword = CheckBox(this).apply { text = "পাসওয়ার্ড দেখান" }
+        showPassword.setOnCheckedChangeListener { _, checked ->
+            val method = if (checked) null else PasswordTransformationMethod.getInstance()
+            password.transformationMethod = method
+            if (register) confirmPassword.transformationMethod = method
+            password.setSelection(password.text.length)
+            if (register) confirmPassword.setSelection(confirmPassword.text.length)
+        }
+        val terms = CheckBox(this).apply {
+            text = "আমি BPay-এর শর্তাবলি ও গোপনীয়তা নীতিতে সম্মত"
+            textSize = 14f
+        }
+        val termsLinks = text("শর্তাবলি ও গোপনীয়তা নীতি পড়ুন", 13f, green).apply {
+            setPadding(0, dp(4), 0, dp(8))
+            setOnClickListener {
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("BPay নীতিমালা")
+                    .setMessage("শর্তাবলি: https://bilpay-official.onrender.com/terms.html\n\nগোপনীয়তা নীতি: https://bilpay-official.onrender.com/privacy.html")
+                    .setPositiveButton("ঠিক আছে", null)
+                    .show()
+            }
         }
         if (register) form.addView(fullName)
-        form.addView(phone); form.addView(password)
+        form.addView(phone)
+        form.addView(password)
+        if (register) form.addView(confirmPassword)
+        form.addView(showPassword)
+        if (register) {
+            form.addView(terms)
+            form.addView(termsLinks)
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle(if (register) "নতুন BPay অ্যাকাউন্ট" else "BPay লগইন")
-            .setMessage("নিজের মোবাইল নম্বর ব্যবহার করুন। পাসওয়ার্ড কাউকে দেবেন না।")
+            .setMessage(if (register) "সঠিক তথ্য দিয়ে অ্যাকাউন্ট তৈরি করুন।" else "নিজের নিবন্ধিত মোবাইল নম্বর ও পাসওয়ার্ড দিন।")
             .setView(form)
             .setNegativeButton("বাতিল", null)
-            .setPositiveButton(if (register) "অ্যাকাউন্ট তৈরি" else "লগইন") { _, _ ->
-                val mobile = normalizeBdPhone(phone.text.toString())
-                val pass = password.text.toString()
-                val nameValue = fullName.text.toString().trim()
-                val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
-                val shortRegistrationPassword = register && pass.length < 10
-                if (invalidPhone || shortRegistrationPassword || pass.isBlank()) {
-                    val validationMessage = when {
-                        invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
-                        shortRegistrationPassword -> "নতুন অ্যাকাউন্টের পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
-                        else -> "পাসওয়ার্ড লিখুন।"
-                    }
-                    showInfo("তথ্য যাচাই করুন", validationMessage)
-                } else {
-                    val progress = android.app.ProgressDialog(this).apply { setMessage("অ্যাকাউন্ট যাচাই হচ্ছে…"); setCancelable(false); show() }
-                    Thread {
-                        var message = "সার্ভারে সংযোগ করা যায়নি।"
-                        var ok = false
-                        try {
-                            val endpoint = if (register) "/api/v1/auth/register" else "/api/v1/auth/login"
-                            val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + endpoint).openConnection() as HttpURLConnection).apply {
-                                requestMethod = "POST"; connectTimeout = 90000; readTimeout = 90000
-                                doOutput = true; setRequestProperty("Content-Type", "application/json")
-                            }
-                            val body = JSONObject().apply {
-                                put("phone", mobile); put("password", pass)
-                                if (register) put("full_name", nameValue)
-                            }.toString()
-                            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                            val code = connection.responseCode
-                            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                            connection.disconnect()
-                            val json = JSONObject(response)
-                            if (code in 200..299 && json.has("access_token")) {
-                                securePrefs().edit().putString("access_token", json.getString("access_token"))
-                                    .putString("account_phone", mobile).apply()
-                                ok = true
-                                message = "আপনার অ্যাকাউন্ট সফলভাবে " + if (register) "তৈরি হয়েছে।" else "লগইন হয়েছে।"
-                            } else {
-                                val detail = json.opt("detail")
-                                message = if (detail is String) detail else "অনুরোধটি সম্পন্ন হয়নি (HTTP $code)।"
-                            }
-                        } catch (e: Exception) { message = "সমস্যা হয়েছে: " + (e.localizedMessage ?: "অজানা ত্রুটি") }
-                        runOnUiThread {
-                            progress.dismiss()
-                            if (ok) {
-                                resetHomeBalance()
-                                // Rebuild the home header with the newly authenticated account token.
-                                recreate()
-                            }
-                            showInfo(if (ok) "সফল" else "অ্যাকাউন্ট সমস্যা", message)
+            .setPositiveButton(if (register) "অ্যাকাউন্ট তৈরি" else "লগইন", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val mobile = normalizeBdPhone(phone.text.toString())
+                        val pass = password.text.toString()
+                        val nameValue = fullName.text.toString().trim()
+                        val confirmValue = confirmPassword.text.toString()
+                        val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
+                        val invalidName = register && (nameValue.length !in 2..80)
+                        val shortPassword = register && pass.length < 10
+                        val mismatch = register && pass != confirmValue
+                        val missingTerms = register && !terms.isChecked
+                        val validationMessage = when {
+                            invalidName -> "আপনার পূর্ণ নাম ২ থেকে ৮০ অক্ষরের মধ্যে লিখুন।"
+                            invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
+                            pass.isBlank() -> "পাসওয়ার্ড লিখুন।"
+                            shortPassword -> "পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
+                            mismatch -> "দুইবার দেওয়া পাসওয়ার্ড মিলছে না।"
+                            missingTerms -> "অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।"
+                            else -> ""
                         }
-                    }.start()
+                        if (validationMessage.isNotEmpty()) {
+                            showInfo("তথ্য যাচাই করুন", validationMessage)
+                            return@setOnClickListener
+                        }
+                        val progress = android.app.ProgressDialog(this).apply {
+                            setMessage("অ্যাকাউন্ট যাচাই হচ্ছে…")
+                            setCancelable(false)
+                            show()
+                        }
+                        Thread {
+                            var message = "সার্ভারে সংযোগ করা যায়নি।"
+                            var ok = false
+                            try {
+                                val endpoint = if (register) "/api/v1/auth/register" else "/api/v1/auth/login"
+                                val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + endpoint).openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "POST"
+                                    connectTimeout = 90000
+                                    readTimeout = 90000
+                                    doOutput = true
+                                    setRequestProperty("Content-Type", "application/json")
+                                }
+                                val body = JSONObject().apply {
+                                    put("phone", mobile)
+                                    put("password", pass)
+                                    if (register) {
+                                        put("full_name", nameValue)
+                                        put("terms_accepted", true)
+                                    }
+                                }.toString()
+                                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                                val code = connection.responseCode
+                                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                                val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                connection.disconnect()
+                                val json = JSONObject(response)
+                                if (code in 200..299 && json.has("access_token")) {
+                                    securePrefs().edit().putString("access_token", json.getString("access_token"))
+                                        .putString("account_phone", mobile).apply()
+                                    ok = true
+                                    message = "আপনার অ্যাকাউন্ট সফলভাবে " + if (register) "তৈরি হয়েছে।" else "লগইন হয়েছে।"
+                                } else {
+                                    val detail = json.opt("detail")
+                                    message = if (detail is String) detail else "অনুরোধটি সম্পন্ন হয়নি (HTTP $code)।"
+                                }
+                            } catch (e: Exception) {
+                                message = "সমস্যা হয়েছে: " + (e.localizedMessage ?: "অজানা ত্রুটি")
+                            }
+                            runOnUiThread {
+                                progress.dismiss()
+                                if (ok) {
+                                    resetHomeBalance()
+                                    recreate()
+                                }
+                                showInfo(if (ok) "সফল" else "অ্যাকাউন্ট সমস্যা", message)
+                            }
+                        }.start()
+                    }
                 }
-            }.show()
+                dialog.show()
+            }
     }
 
     private fun showSupport() {
