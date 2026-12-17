@@ -555,18 +555,19 @@ class MainActivity : Activity() {
 
     private fun showAuthForm(register: Boolean) {
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val fullName = EditText(this).apply { hint = "আপনার নাম (ঐচ্ছিক)" }
+        val fullName = EditText(this).apply { hint = "আপনার পূর্ণ নাম লিখুন" }
+        val termsConsent = android.widget.CheckBox(this).apply { text = "আমি শর্তাবলি ও গোপনীয়তা নীতিতে সম্মত" }
         val phone = EditText(this).apply { hint = "মোবাইল নম্বর (01XXXXXXXXX)"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
         val password = EditText(this).apply {
             hint = if (register) "পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)" else "পাসওয়ার্ড"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
-        if (register) form.addView(fullName)
+        if (register) { form.addView(fullName); form.addView(termsConsent) }
         form.addView(phone); form.addView(password)
         android.app.AlertDialog.Builder(this)
-            .setTitle(if (register) "নতুন BilPay অ্যাকাউন্ট" else "BilPay লগইন")
-            .setMessage("নিজের মোবাইল নম্বর ব্যবহার করুন। পাসওয়ার্ড কাউকে দেবেন না।")
+            .setTitle(if (register) "নতুন BPay অ্যাকাউন্ট" else "BPay লগইন")
+            .setMessage("মোবাইল নম্বর ও পূর্ণ নাম দিয়ে অ্যাকাউন্ট খুলুন। পাসওয়ার্ড কাউকে দেবেন না।")
             .setView(form)
             .setNegativeButton("বাতিল", null)
             .setPositiveButton(if (register) "অ্যাকাউন্ট তৈরি" else "লগইন") { _, _ ->
@@ -575,9 +576,13 @@ class MainActivity : Activity() {
                 val nameValue = fullName.text.toString().trim()
                 val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
                 val shortRegistrationPassword = register && pass.length < 10
-                if (invalidPhone || shortRegistrationPassword || pass.isBlank()) {
+                val invalidName = register && nameValue.length < 2
+                val termsNotAccepted = register && !termsConsent.isChecked
+                if (invalidPhone || shortRegistrationPassword || pass.isBlank() || invalidName || termsNotAccepted) {
                     val validationMessage = when {
                         invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
+                        invalidName -> "আপনার পূর্ণ নাম কমপক্ষে ২ অক্ষরে লিখুন।"
+                        termsNotAccepted -> "অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিন।"
                         shortRegistrationPassword -> "নতুন অ্যাকাউন্টের পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
                         else -> "পাসওয়ার্ড লিখুন।"
                     }
@@ -595,7 +600,7 @@ class MainActivity : Activity() {
                             }
                             val body = JSONObject().apply {
                                 put("phone", mobile); put("password", pass)
-                                if (register) put("full_name", nameValue)
+                                if (register) { put("full_name", nameValue); put("terms_accepted", termsConsent.isChecked) }
                             }.toString()
                             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                             val code = connection.responseCode
