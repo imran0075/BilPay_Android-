@@ -567,22 +567,17 @@ class MainActivity : Activity() {
         val fullName = EditText(this).apply { hint = "আপনার পূর্ণ নাম লিখুন" }
         val termsConsent = android.widget.CheckBox(this).apply { text = "আমি শর্তাবলি ও NID তথ্য যাচাইয়ের সম্মতিতে রাজি" }
         val nid = EditText(this).apply { hint = "জাতীয় পরিচয়পত্র নম্বর"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-        val transactionPin = EditText(this).apply {
-            hint = "৫ সংখ্যার Transaction PIN"
+""        val phone = EditText(this).apply { hint = "মোবাইল নম্বর (01XXXXXXXXX)"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
+        val password = EditText(this).apply {
+            hint = "৫ সংখ্যার পাসওয়ার্ড"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
-        val phone = EditText(this).apply { hint = "মোবাইল নম্বর (01XXXXXXXXX)"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
-        val password = EditText(this).apply {
-            hint = if (register) "পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)" else "পাসওয়ার্ড"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            transformationMethod = PasswordTransformationMethod.getInstance()
-        }
-        if (register) { form.addView(fullName); form.addView(nid); form.addView(transactionPin); form.addView(termsConsent) }
+        if (register) { form.addView(fullName); form.addView(nid); form.addView(termsConsent) }
         form.addView(phone); form.addView(password)
         android.app.AlertDialog.Builder(this)
             .setTitle(if (register) "নতুন BPay অ্যাকাউন্ট" else "BPay লগইন")
-            .setMessage(if (register) "মোবাইল, নাম, NID, পাসওয়ার্ড ও ৫ সংখ্যার Transaction PIN দিয়ে নিবন্ধন করুন। NID ম্যানুয়ালি যাচাই হবে।" else "মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন।")
+            .setMessage(if (register) "মোবাইল, নাম, NID এবং একটি ৫ সংখ্যার পাসওয়ার্ড দিয়ে নিবন্ধন করুন। একই পাসওয়ার্ড লগইন ও লেনদেনে ব্যবহার হবে। NID ম্যানুয়ালি যাচাই হবে।" else "মোবাইল নম্বর ও ৫ সংখ্যার পাসওয়ার্ড দিয়ে লগইন করুন।")
             .setView(form)
             .setNegativeButton("বাতিল", null)
             .setPositiveButton(if (register) "অ্যাকাউন্ট তৈরি" else "লগইন") { _, _ ->
@@ -590,21 +585,18 @@ class MainActivity : Activity() {
                 val pass = password.text.toString()
                 val nameValue = fullName.text.toString().trim()
                 val nidValue = nid.text.toString().filter { it.isDigit() }
-                val pinValue = transactionPin.text.toString()
                 val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
-                val shortRegistrationPassword = register && pass.length < 10
+                val invalidPassword = !pass.matches(Regex("^\\d{5}$"))
                 val invalidName = register && nameValue.length < 2
                 val invalidNid = register && !nidValue.matches(Regex("^(?:\\d{10}|\\d{13}|\\d{17})$"))
-                val invalidPin = register && !pinValue.matches(Regex("^\\d{5}$"))
                 val termsNotAccepted = register && !termsConsent.isChecked
-                if (invalidPhone || shortRegistrationPassword || pass.isBlank() || invalidName || invalidNid || invalidPin || termsNotAccepted) {
+                if (invalidPhone || invalidPassword || invalidName || invalidNid || termsNotAccepted) {
                     val validationMessage = when {
                         invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
                         invalidName -> "আপনার পূর্ণ নাম কমপক্ষে ২ অক্ষরে লিখুন।"
                         invalidNid -> "সঠিক ১০, ১৩ অথবা ১৭ সংখ্যার NID নম্বর লিখুন।"
-                        invalidPin -> "Transaction PIN অবশ্যই ৫ সংখ্যার হতে হবে।"
+                        invalidPassword -> "পাসওয়ার্ড অবশ্যই ৫ সংখ্যার হতে হবে।"
                         termsNotAccepted -> "NID যাচাইয়ের সম্মতি দিন।"
-                        shortRegistrationPassword -> "নতুন অ্যাকাউন্টের পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
                         else -> "পাসওয়ার্ড লিখুন।"
                     }
                     showInfo("তথ্য যাচাই করুন", validationMessage)
@@ -624,7 +616,6 @@ class MainActivity : Activity() {
                                 if (register) {
                                     put("full_name", nameValue)
                                     put("nid_number", nidValue)
-                                    put("transaction_pin", pinValue)
                                     put("nid_consent", termsConsent.isChecked)
                                 }
                             }.toString()
