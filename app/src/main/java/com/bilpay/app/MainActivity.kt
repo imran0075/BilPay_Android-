@@ -546,12 +546,12 @@ class MainActivity : Activity() {
 
     private fun showEPSAddMoney() {
         if (!BuildConfig.API_BASE_URL.contains("sandbox", ignoreCase = true)) {
-            showInfo("Add Money প্রস্তুত হচ্ছে", "EPS Sandbox পরীক্ষা শুধু BPay Staging অ্যাপে করা যাবে। বাস্তব Add Money এখনো চালু নয়।")
+            showInfo("Add Money প্রস্তুত হচ্ছে", "পরীক্ষা শুধু BPay Staging অ্যাপে করা যাবে। বাস্তব Add Money এখনো চালু নয়।")
             return
         }
         val token = securePrefs().getString("access_token", null)
         if (token.isNullOrBlank()) {
-            showInfo("লগইন প্রয়োজন", "EPS Sandbox পরীক্ষা করতে আগে Staging অ্যাকাউন্টে লগইন করুন।")
+            showInfo("লগইন প্রয়োজন", "পরীক্ষা করতে আগে Staging অ্যাকাউন্টে লগইন করুন।")
             showAuthForm(false)
             return
         }
@@ -560,7 +560,7 @@ class MainActivity : Activity() {
         if (!pending.isNullOrBlank()) {
             android.app.AlertDialog.Builder(this)
                 .setTitle("EPS পেমেন্ট যাচাই")
-                .setMessage("আপনার একটি EPS Sandbox পেমেন্ট অপেক্ষমাণ আছে। EPS-এর পেমেন্ট পেজ থেকে ফিরে এসে সার্ভারে যাচাই করুন। যাচাই সফল না হওয়া পর্যন্ত Wallet-এ ব্যালেন্স যোগ হবে না।")
+                .setMessage("আপনার একটি EPS পেমেন্ট অপেক্ষমাণ আছে। EPS-এর পেমেন্ট পেজ থেকে ফিরে এসে সার্ভারে যাচাই করুন। যাচাই সফল না হওয়া পর্যন্ত Wallet-এ ব্যালেন্স যোগ হবে না।")
                 .setPositiveButton("এখন যাচাই করুন") { _, _ -> verifyEPSCheckout(token, pending) }
                 .setNegativeButton("বন্ধ", null)
                 .show()
@@ -588,11 +588,11 @@ class MainActivity : Activity() {
             listOf(amount, customerName, customerEmail, address, city, state, postcode).forEach { field ->
                 addView(field, LinearLayout.LayoutParams(-1, dp(52)))
             }
-            addView(text("এটি EPS Demo/Sandbox পেমেন্ট। বাস্তব টাকা নয়; Sandbox ব্যালেন্স উত্তোলনযোগ্য নয়।", 12f, muted))
+            addView(text("এটি EPS Demo পেমেন্ট। বাস্তব টাকা নয়; এই ব্যালেন্স উত্তোলনযোগ্য নয়।", 12f, muted))
         }
         val scroll = ScrollView(this).apply { addView(fields) }
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("EPS Sandbox • Add Money")
+            .setTitle("EPS • Add Money")
             .setView(scroll)
             .setPositiveButton("Checkout খুলুন", null)
             .setNegativeButton("বাতিল", null)
@@ -624,7 +624,7 @@ class MainActivity : Activity() {
     private fun initiateEPSCheckout(token: String, amount: String, name: String, email: String,
                                     address: String, city: String, state: String, postcode: String) {
         val progress = android.app.ProgressDialog(this).apply {
-            setMessage("EPS Sandbox Checkout তৈরি হচ্ছে…")
+            setMessage("Checkout তৈরি হচ্ছে…")
             setCancelable(false)
             show()
         }
@@ -654,17 +654,17 @@ class MainActivity : Activity() {
                     }
                 } else {
                     val detail = json.opt("detail")
-                    error = if (detail is JSONObject) detail.optString("message", "EPS Sandbox Checkout তৈরি হয়নি (HTTP $code)।")
-                        else if (detail is String) detail else "EPS Sandbox Checkout তৈরি হয়নি (HTTP $code)।"
+                    error = if (detail is JSONObject) detail.optString("message", "Checkout তৈরি হয়নি (HTTP $code)।")
+                        else if (detail is String) detail else "Checkout তৈরি হয়নি (HTTP $code)।"
                 }
             } catch (e: Exception) {
-                error = "EPS Sandbox সংযোগ সমস্যা: " + (e.localizedMessage ?: "অজানা সমস্যা")
+                error = "সংযোগ সমস্যা: " + (e.localizedMessage ?: "অজানা সমস্যা")
             }
             runOnUiThread {
                 progress.dismiss()
                 if (error.isNotBlank()) showInfo("EPS Checkout ব্যর্থ", error)
                 else try {
-                    Toast.makeText(this, "EPS Sandbox Checkout খুলছে। পেমেন্ট শেষে BPay-তে ফিরে Add Money থেকে পেমেন্ট যাচাই করুন।", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "পেমেন্ট পেজ খুলছে। পেমেন্ট শেষে BPay-তে ফিরে Add Money থেকে পেমেন্ট যাচাই করুন।", Toast.LENGTH_LONG).show()
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(redirect)))
                 } catch (_: Exception) {
                     showInfo("Checkout খোলা যায়নি", "ব্রাউজার পাওয়া যায়নি। পরে আবার চেষ্টা করুন।")
@@ -690,8 +690,8 @@ class MainActivity : Activity() {
                 if (code in 200..299 && json.optString("status") == "SUCCESS") {
                     credited = true
                     securePrefs().edit().remove("eps_pending_transaction").apply()
-                    message = "EPS Sandbox পেমেন্ট সার্ভার থেকে সফলভাবে যাচাই হয়েছে।\nযোগ হয়েছে: ৳" +
-                        json.optString("amount", "0.00") + "\nSandbox Wallet ব্যালেন্স: ৳" +
+                    message = "EPS পেমেন্ট সার্ভার থেকে সফলভাবে যাচাই হয়েছে।\nযোগ হয়েছে: ৳" +
+                        json.optString("amount", "0.00") + "\nWallet ব্যালেন্স: ৳" +
                         json.optString("balance", "0.00") + "\n\nএটি বাস্তব বা উত্তোলনযোগ্য টাকা নয়।"
                 } else if (code in 200..299) {
                     title = "এখনো নিশ্চিত হয়নি"
@@ -782,7 +782,7 @@ class MainActivity : Activity() {
     private fun showSandboxWallet() {
         val token = securePrefs().getString("access_token", null)
         if (token.isNullOrBlank()) {
-            showInfo("লগইন প্রয়োজন", "Sandbox Wallet ব্যবহার করতে আগে BPay অ্যাকাউন্টে লগইন করুন।")
+            showInfo("লগইন প্রয়োজন", "Wallet ব্যবহার করতে আগে BPay অ্যাকাউন্টে লগইন করুন।")
             showAuthForm(false)
             return
         }
@@ -793,7 +793,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(28), dp(28), dp(28), dp(28))
             addView(ProgressBar(this@MainActivity).apply { isIndeterminate = true })
-            addView(text("নিরাপদে Sandbox Wallet যাচাই হচ্ছে", 14f, dark, true).apply {
+            addView(text("নিরাপদে Wallet যাচাই হচ্ছে", 14f, dark, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(16), 0, dp(6))
             })
@@ -802,7 +802,7 @@ class MainActivity : Activity() {
             })
         }
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("BPay Sandbox Wallet")
+            .setTitle("BPay Wallet")
             .setView(loadingPanel)
             .setPositiveButton("আবার চেষ্টা", null)
             .setNegativeButton("বন্ধ", null)
@@ -819,9 +819,9 @@ class MainActivity : Activity() {
             var error = ""
             try {
                 val (statusCode, statusBody) = sandboxRequest("GET", "/api/v1/sandbox/status", token)
-                if (statusCode !in 200..299) error = sandboxHttpMessage(statusCode, "Sandbox সার্ভার যাচাই")
+                if (statusCode !in 200..299) error = sandboxHttpMessage(statusCode, "সার্ভার যাচাই")
                 else if (!JSONObject(statusBody).optBoolean("sandbox_enabled", false)) {
-                    error = "Sandbox Wallet বর্তমানে চালু নেই। এটি বাস্তব ওয়ালেট নয়।"
+                    error = "Wallet বর্তমানে চালু নেই। এটি বাস্তব ওয়ালেট নয়।"
                 } else {
                     val (profileCode, profileBody) = sandboxRequest("GET", "/api/v1/auth/me", token)
                     if (profileCode !in 200..299) error = sandboxHttpMessage(profileCode, "অ্যাকাউন্ট যাচাই")
@@ -832,7 +832,7 @@ class MainActivity : Activity() {
                             val wallet = JSONObject(walletBody)
                             balance = wallet.optString("balance", "")
                             if (balance.isBlank()) error = "সার্ভার ব্যালেন্সের তথ্য দেয়নি। আবার চেষ্টা করুন।"
-                        } else error = sandboxHttpMessage(walletCode, "Sandbox ব্যালেন্স আনা")
+                        } else error = sandboxHttpMessage(walletCode, "ব্যালেন্স আনা")
                     }
                 }
             } catch (e: Exception) {
@@ -884,7 +884,7 @@ class MainActivity : Activity() {
         balanceCard.addView(text("৳ $balance", 29f, Color.WHITE, true).apply {
             setPadding(0, dp(7), 0, dp(2))
         })
-        balanceCard.addView(text("সার্ভার থেকে যাচাই করা • Sandbox", 10f, Color.rgb(220, 226, 255)))
+        balanceCard.addView(text("সার্ভার থেকে যাচাই করা", 10f, Color.rgb(220, 226, 255)))
         panel.addView(balanceCard)
         panel.addView(text("এটি কাল্পনিক পরীক্ষামূলক অর্থ। বাস্তবে জমা, উত্তোলন বা ব্যবহার করা যাবে না।", 11f, muted).apply {
             setPadding(0, dp(12), 0, dp(2))
@@ -893,7 +893,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, 0)
         })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(14), 0, 0) }
-        val send = Button(this).apply { text = "Sandbox Send Money"; setOnClickListener { showSandboxTransfer(token) } }
+        val send = Button(this).apply { text = "Send Money"; setOnClickListener { showSandboxTransfer(token) } }
         val history = Button(this).apply { text = "লেনদেনের ইতিহাস"; setOnClickListener { showSandboxHistory(token) } }
         actions.addView(send, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
         actions.addView(history, LinearLayout.LayoutParams(0, dp(48), 1f))
@@ -905,14 +905,14 @@ class MainActivity : Activity() {
         panel.addView(refresh, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(8) })
         if (isAdmin) {
             val adminGrant = Button(this).apply {
-                text = "Admin: Sandbox ব্যালেন্স যোগ"
+                text = "Admin: ব্যালেন্স যোগ"
                 setOnClickListener { requestSandboxAdminGrant(token) }
             }
             panel.addView(adminGrant, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
-            panel.addView(text("একবারে সর্বোচ্চ ৳১০,০০,০০০ • শুধু নিজের Admin Sandbox Wallet", 10f, muted).apply { setPadding(0, dp(5), 0, 0) })
+            panel.addView(text("একবারে সর্বোচ্চ ৳১০,০০,০০০ • শুধু নিজের Admin Wallet", 10f, muted).apply { setPadding(0, dp(5), 0, 0) })
         }
         android.app.AlertDialog.Builder(this)
-            .setTitle("BPay Sandbox Wallet")
+            .setTitle("BPay Wallet")
             .setView(panel)
             .setPositiveButton("বন্ধ", null)
             .show()
@@ -928,12 +928,12 @@ class MainActivity : Activity() {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
-            addView(text("আপনার নিজের Admin Sandbox Wallet-এ কত টাকা যোগ করবেন?", 13f, dark, true))
+            addView(text("আপনার নিজের Admin Wallet-এ কত টাকা যোগ করবেন?", 13f, dark, true))
             addView(amountInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-            addView(text("সর্বোচ্চ ৳১০,০০,০০০। এটি কাল্পনিক Sandbox ব্যালেন্স; বাস্তব টাকা নয়।", 10f, muted).apply { setPadding(0, dp(8), 0, 0) })
+            addView(text("সর্বোচ্চ ৳১০,০০,০০০। এটি কাল্পনিক টেস্ট ব্যালেন্স; বাস্তব টাকা নয়।", 10f, muted).apply { setPadding(0, dp(8), 0, 0) })
         }
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("Admin Sandbox ব্যালেন্স")
+            .setTitle("Admin ব্যালেন্স")
             .setView(form)
             .setNegativeButton("বাতিল", null)
             .setPositiveButton("ক্রেডিট করুন", null)
@@ -948,7 +948,7 @@ class MainActivity : Activity() {
                 }
                 android.app.AlertDialog.Builder(this)
                     .setTitle("ক্রেডিট নিশ্চিত করুন")
-                    .setMessage("আপনার নিজের Admin Sandbox Wallet-এ ৳" + amount.toPlainString() + " কাল্পনিক টেস্ট ব্যালেন্স যোগ করবেন?")
+                    .setMessage("আপনার নিজের Admin Wallet-এ ৳" + amount.toPlainString() + " কাল্পনিক টেস্ট ব্যালেন্স যোগ করবেন?")
                     .setNegativeButton("না", null)
                     .setPositiveButton("হ্যাঁ, যোগ করুন") { _, _ ->
                         dialog.dismiss()
@@ -964,7 +964,7 @@ class MainActivity : Activity() {
                                 val response = JSONObject(body)
                                 if (code in 200..299) {
                                     success = true
-                                    message = "আপনার নিজের Admin Sandbox Wallet-এ ৳" + response.optString("amount", amount.toPlainString()) +
+                                    message = "আপনার নিজের Admin Wallet-এ ৳" + response.optString("amount", amount.toPlainString()) +
                                         " যোগ হয়েছে। Transaction ID: " + response.optString("transaction_id", "সার্ভারে সংরক্ষিত") +
                                         "\\nএটি বাস্তব টাকা নয় এবং উত্তোলনযোগ্য নয়।"
                                 } else if (code == 403) {
@@ -978,7 +978,7 @@ class MainActivity : Activity() {
                             }
                             runOnUiThread {
                                 progress.dismiss()
-                                showInfo(if (success) "Sandbox ব্যালেন্স যোগ হয়েছে" else "অনুরোধ সম্পন্ন হয়নি", message)
+                                showInfo(if (success) "ব্যালেন্স যোগ হয়েছে" else "অনুরোধ সম্পন্ন হয়নি", message)
                                 if (success) {
                             // A transfer changes the server-side balance; discard any cached home amount.
                             resetHomeBalance()
@@ -1003,7 +1003,7 @@ class MainActivity : Activity() {
         }
         val token = securePrefs().getString("access_token", null)
         if (token.isNullOrBlank()) {
-            showInfo("লগইন প্রয়োজন", "Send Money বা Fund Transfer ব্যবহার করতে আগে আপনার BPay Sandbox অ্যাকাউন্টে লগইন করুন।")
+            showInfo("লগইন প্রয়োজন", "Send Money বা Fund Transfer ব্যবহার করতে আগে আপনার BPay অ্যাকাউন্টে লগইন করুন।")
             showAuthForm(false)
             return
         }
@@ -1016,7 +1016,7 @@ class MainActivity : Activity() {
         val amount = EditText(this).apply { hint = "পরিমাণ (৳)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
         form.addView(phone); form.addView(amount)
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle(if (isFundTransfer) "Sandbox Fund Transfer" else "Sandbox Send Money")
+            .setTitle(if (isFundTransfer) "Fund Transfer" else "Send Money")
             .setMessage(if (isFundTransfer) "BPay অ্যাকাউন্টে ফান্ড ট্রান্সফার • ফি ৳০ • শুধু পরীক্ষামূলক ব্যালেন্স।" else "BPay নম্বরে Send Money • ফি ৳০ • শুধু পরীক্ষামূলক ব্যালেন্স স্থানান্তর হবে।")
             .setView(form)
             .setNegativeButton("বাতিল", null)
@@ -1050,7 +1050,7 @@ class MainActivity : Activity() {
                     } catch (e: Exception) { message = "সমস্যা হয়েছে: " + (e.localizedMessage ?: "অজানা ত্রুটি") }
                     runOnUiThread {
                         progress.dismiss()
-                        showInfo(if (success) "Sandbox ট্রান্সফার সফল" else "ট্রান্সফার হয়নি", message)
+                        showInfo(if (success) "ট্রান্সফার সফল" else "ট্রান্সফার হয়নি", message)
                         if (success) showSandboxWallet()
                     }
                 }.start()
@@ -1250,7 +1250,7 @@ class MainActivity : Activity() {
                     val isRealMoney = wallet.optBoolean("real_money", true)
                     fetchedBalance = wallet.optString("balance", "")
                     if (mode != "SANDBOX" || isRealMoney || fetchedBalance.isBlank()) {
-                        error = "সার্ভার থেকে নিরাপদ Sandbox ব্যালেন্স পাওয়া যায়নি।"
+                        error = "সার্ভার থেকে নিরাপদ ব্যালেন্স পাওয়া যায়নি।"
                     }
                 } else error = sandboxHttpMessage(walletCode, "ওয়ালেট ব্যালেন্স আনা")
             } catch (_: Exception) {
@@ -1502,7 +1502,7 @@ class MainActivity : Activity() {
             contentDescription = "Tap for Balance"
             setOnClickListener { toggleHomeBalance() }
         }
-        balanceHint.addView(text("ব্যালেন্স দেখুন • Sandbox", 11f, red, true))
+        balanceHint.addView(text("ব্যালেন্স দেখুন", 11f, red, true))
         val eyeIcon = FrameLayout(this).apply {
             contentDescription = "ব্যালেন্স লুকানো"
             addView(text("◉", 15f, red, true).apply {
