@@ -567,7 +567,7 @@ class MainActivity : Activity() {
         val fullName = EditText(this).apply { hint = "আপনার পূর্ণ নাম লিখুন" }
         val termsConsent = android.widget.CheckBox(this).apply { text = "আমি শর্তাবলি ও NID তথ্য যাচাইয়ের সম্মতিতে রাজি" }
         val nid = EditText(this).apply { hint = "জাতীয় পরিচয়পত্র নম্বর"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-""        val phone = EditText(this).apply { hint = "মোবাইল নম্বর (01XXXXXXXXX)"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
+        val phone = EditText(this).apply { hint = "মোবাইল নম্বর (01XXXXXXXXX)"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
         val password = EditText(this).apply {
             hint = "৫ সংখ্যার পাসওয়ার্ড"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
