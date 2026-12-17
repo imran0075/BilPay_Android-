@@ -41,7 +41,7 @@ android {
 
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".staging"
+            applicationIdSuffix = ".testcopy"
             buildConfigField("String", "API_BASE_URL", "\"https://bilpay-sandbox-api-v2.onrender.com\"")
         }
         getByName("release") {
