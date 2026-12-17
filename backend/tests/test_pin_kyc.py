@@ -77,7 +77,7 @@ def test_nid_front_and_back_are_encrypted_and_remain_pending(monkeypatch):
         )
         back = client.post(
             "/api/v1/kyc/documents/nid_back", headers=headers,
-            files={"file": ("back.jpg", b"\xff\\xd8\xffback-image", "image/jpeg")},
+            files={"file": ("back.jpg", b"\xff\xd8\xffback-image", "image/jpeg")},
         )
         status = client.get("/api/v1/kyc/status", headers=headers)
     assert front.status_code == 200
