@@ -585,14 +585,16 @@ class MainActivity : Activity() {
                 val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
                 val shortRegistrationPassword = register && pass.length < 10
                 val invalidName = register && nameValue.length < 2
-                val invalidNid = register && !nidValue.matches(Regex("^(10|13|17)\\d{0,0}$")) && nidValue.length !in listOf(10, 13, 17)
+                val invalidNid = register && !nidValue.matches(Regex("^(?:\\d{10}|\\d{13}|\\d{17})$"))
                 val invalidPin = register && !pinValue.matches(Regex("^\\d{5}$"))
                 val termsNotAccepted = register && !termsConsent.isChecked
                 if (invalidPhone || shortRegistrationPassword || pass.isBlank() || invalidName || invalidNid || invalidPin || termsNotAccepted) {
                     val validationMessage = when {
                         invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
                         invalidName -> "আপনার পূর্ণ নাম কমপক্ষে ২ অক্ষরে লিখুন।"
-                        termsNotAccepted -> "অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিন।"
+                        invalidNid -> "সঠিক ১০, ১৩ অথবা ১৭ সংখ্যার NID নম্বর লিখুন।"
+                        invalidPin -> "Transaction PIN অবশ্যই ৫ সংখ্যার হতে হবে।"
+                        termsNotAccepted -> "NID যাচাইয়ের সম্মতি দিন।"
                         shortRegistrationPassword -> "নতুন অ্যাকাউন্টের পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
                         else -> "পাসওয়ার্ড লিখুন।"
                     }
