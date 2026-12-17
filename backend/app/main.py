@@ -1,8 +1,13 @@
 import os
 import uuid
+import json
 import hmac
 import hashlib
 import base64
+import secrets
+from urllib.parse import urlencode
+from urllib.request import Request as URLRequest, urlopen
+from urllib.error import URLError, HTTPError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import httpx
@@ -179,6 +184,16 @@ class ServiceConfig(Base):
     visible: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
+class PasswordResetOTP(Base):
+    __tablename__ = "password_reset_otps"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    phone: Mapped[str] = mapped_column(String(11), index=True)
+    otp_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
 def get_db():
     db = SessionLocal()
     try:
@@ -305,7 +320,8 @@ class RegisterRequest(BaseModel):
     nid_consent: bool
 class LoginRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
-    password: str = Field(pattern=r"^[0-9]{5}$")
+    # Temporary compatibility for existing accounts that still use the old 10-digit numeric password.
+    password: str = Field(pattern=r"^(?:[0-9]{5}|[0-9]{10})$")
 class UserOut(BaseModel):
     id: int
     phone: str
@@ -320,7 +336,7 @@ class AuthOut(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=80)
 class PasswordChangeRequest(BaseModel):
-    current_password: str = Field(pattern=r"^[0-9]{5}$")
+    current_password: str = Field(pattern=r"^(?:[0-9]{5}|[0-9]{10})$")
     new_password: str = Field(pattern=r"^[0-9]{5}$")
 class PaymentIntentRequest(BaseModel):
     service_id: str = Field(min_length=2, max_length=40)
@@ -465,6 +481,93 @@ def login(payload:LoginRequest, db:Session=Depends(get_db)):
 @app.get("/api/v1/auth/me",response_model=UserOut)
 def me(user:User=Depends(current_user)):
     return user
+
+class PasswordResetRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+
+class PasswordResetConfirmRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    otp: str = Field(pattern=r"^[0-9]{6}$")
+    new_password: str = Field(pattern=r"^[0-9]{5}$")
+
+def send_password_reset_sms(phone: str, otp: str) -> bool:
+    api_key = os.getenv("BULKSMSDHAKA_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="SMS OTP সেবা এখনো কনফিগার করা হয়নি।")
+    payload = urlencode({
+        "apikey": api_key,
+        "callerID": os.getenv("BULKSMSDHAKA_CALLER_ID", "1234").strip(),
+        "number": phone,
+        "message": f"BPay password reset OTP: {otp}. Valid for 5 minutes. Do not share it."
+    }).encode("utf-8")
+    request = URLRequest(
+        "https://bulksmsdhaka.net/api/otpsend",
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST"
+    )
+    try:
+        with urlopen(request, timeout=12) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        return str(result.get("Success", "")).lower() == "true" and str(result.get("Status", "")) == "1000"
+    except (URLError, HTTPError, TimeoutError, ValueError, json.JSONDecodeError):
+        return False
+
+@app.post("/api/v1/auth/forgot-password")
+def forgot_password(payload: PasswordResetRequest, db: Session = Depends(get_db)):
+    # Always return the same response for registered and unregistered phone numbers.
+    generic = {"ok": True, "message": "নম্বরটি নিবন্ধিত থাকলে OTP পাঠানো হয়েছে।"}
+    now = datetime.now(timezone.utc)
+    recent = db.scalars(select(PasswordResetOTP).where(
+        PasswordResetOTP.phone == payload.phone,
+        PasswordResetOTP.created_at >= now - timedelta(minutes=10)
+    ).order_by(PasswordResetOTP.created_at.desc())).all()
+    if recent and (now - recent[0].created_at) < timedelta(seconds=30):
+        return generic
+    if len(recent) >= 3:
+        return generic
+    user = db.scalar(select(User).where(User.phone == payload.phone))
+    if user is None:
+        return generic
+    otp = f"{secrets.randbelow(900000) + 100000:06d}"
+    challenge = PasswordResetOTP(
+        phone=payload.phone,
+        otp_hash=password_hasher.hash(otp),
+        expires_at=now + timedelta(minutes=5),
+        attempts=0
+    )
+    db.add(challenge)
+    db.commit()
+    if not send_password_reset_sms(payload.phone, otp):
+        db.delete(challenge)
+        db.commit()
+        raise HTTPException(status_code=502, detail="OTP পাঠানো যায়নি। SMS Gateway-এর ব্যালেন্স ও সেটিংস যাচাই করুন।")
+    return generic
+
+@app.post("/api/v1/auth/reset-password")
+def reset_password(payload: PasswordResetConfirmRequest, db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    challenge = db.scalar(select(PasswordResetOTP).where(
+        PasswordResetOTP.phone == payload.phone,
+        PasswordResetOTP.consumed_at.is_(None)
+    ).order_by(PasswordResetOTP.created_at.desc()).with_for_update())
+    if challenge is None or challenge.expires_at <= now or challenge.attempts >= 5:
+        raise HTTPException(status_code=400, detail="OTP সঠিক নয় বা মেয়াদ শেষ হয়েছে। নতুন OTP নিন।")
+    challenge.attempts += 1
+    if not password_hasher.verify(payload.otp, challenge.otp_hash):
+        db.commit()
+        raise HTTPException(status_code=400, detail="OTP সঠিক নয় বা মেয়াদ শেষ হয়েছে।")
+    user = db.scalar(select(User).where(User.phone == payload.phone).with_for_update())
+    if user is None:
+        db.commit()
+        raise HTTPException(status_code=400, detail="OTP সঠিক নয় বা মেয়াদ শেষ হয়েছে।")
+    user.password_hash = password_hasher.hash(payload.new_password)
+    db.query(PasswordResetOTP).filter(
+        PasswordResetOTP.phone == payload.phone,
+        PasswordResetOTP.consumed_at.is_(None)
+    ).update({PasswordResetOTP.consumed_at: now}, synchronize_session=False)
+    db.commit()
+    return {"ok": True, "message": "পাসওয়ার্ড ৫ সংখ্যায় পরিবর্তন হয়েছে। এখন নতুন পাসওয়ার্ড দিয়ে লগইন করুন।"}
 
 @app.put("/api/v1/auth/profile", response_model=UserOut)
 def update_profile(payload: ProfileUpdateRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
