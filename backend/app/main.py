@@ -1,18 +1,20 @@
 import os
 import uuid
+import hashlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Literal, Optional
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from pwdlib import PasswordHash
-from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean, text, inspect as sqlalchemy_inspect
+from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean, text, LargeBinary, inspect as sqlalchemy_inspect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
+from cryptography.fernet import Fernet
 
 db_url = os.getenv("DATABASE_URL", "").strip()
 if not db_url:
@@ -32,11 +34,25 @@ class User(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     phone: Mapped[str] = mapped_column(String(11), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    pin_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    pin_failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pin_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     full_name: Mapped[str] = mapped_column(String(80), default="")
     terms_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     terms_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+class KycDocument(Base):
+    __tablename__ = "kyc_documents"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    document_type: Mapped[str] = mapped_column(String(16))
+    encrypted_content: Mapped[bytes] = mapped_column(LargeBinary)
+    mime_type: Mapped[str] = mapped_column(String(40))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
 
 class Wallet(Base):
     __tablename__ = "wallets"
@@ -199,6 +215,13 @@ async def lifespan(app: FastAPI):
     # Add registration-consent columns safely for databases created by earlier app versions.
     with engine.begin() as connection:
         user_columns = {column["name"] for column in sqlalchemy_inspect(connection).get_columns("users")}
+        if "pin_hash" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN pin_hash VARCHAR(255)"))
+        if "pin_failed_attempts" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN pin_failed_attempts INTEGER NOT NULL DEFAULT 0"))
+        if "pin_locked_until" not in user_columns:
+            timestamp_type = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
+            connection.execute(text(f"ALTER TABLE users ADD COLUMN pin_locked_until {timestamp_type}"))
         if "terms_accepted" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN terms_accepted BOOLEAN NOT NULL DEFAULT FALSE"))
         if "terms_accepted_at" not in user_columns:
@@ -233,6 +256,19 @@ SERVICES = [
  {"id":"government","name":"সরকারি ফি","category":"bill","enabled":False},
 ]
 PROVIDERS = [{"id":x,"name":n,"status":"awaiting_merchant_api"} for x,n in [("bkash","bKash"),("nagad","Nagad"),("rocket","Rocket"),("upay","Upay")]]
+
+class PinRegisterRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    pin: str = Field(pattern=r"^[0-9]{5}$")
+    full_name: str = Field(min_length=2, max_length=80)
+    terms_accepted: bool = False
+class PinLoginRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    pin: str = Field(pattern=r"^[0-9]{5}$")
+class PinMigrateRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    password: str = Field(min_length=1, max_length=128)
+    pin: str = Field(pattern=r"^[0-9]{5}$")
 
 class RegisterRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
@@ -341,6 +377,91 @@ def services(db: Session = Depends(get_db)):
 def providers():
     return {"items":PROVIDERS,"live_transactions_enabled":False,"message":"প্রতিটি সেবার অনুমোদিত API সংযোগ সম্পন্ন হলে চালু হবে।"}
 
+@app.post("/api/v1/auth/pin/register", response_model=AuthOut)
+def pin_register(payload: PinRegisterRequest, db: Session = Depends(get_db)):
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(status_code=422, detail="আপনার পূর্ণ নাম লিখুন।")
+    if not payload.terms_accepted:
+        raise HTTPException(status_code=400, detail="অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।")
+    if db.scalar(select(User).where(User.phone == payload.phone)):
+        raise HTTPException(status_code=409, detail="এই মোবাইল নম্বর দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
+    hashed_pin = password_hasher.hash(payload.pin)
+    user = User(
+        phone=payload.phone,
+        password_hash=hashed_pin,
+        pin_hash=hashed_pin,
+        full_name=full_name,
+        terms_accepted=True,
+        terms_accepted_at=datetime.now(timezone.utc),
+        pin_failed_attempts=0,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return AuthOut(access_token=issue_token(user.id), user=user)
+
+
+@app.post("/api/v1/auth/pin/migrate", response_model=AuthOut)
+def pin_migrate(payload: PinMigrateRequest, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.phone == payload.phone))
+    generic_error = "মোবাইল নম্বর অথবা পাসওয়ার্ড সঠিক নয়।"
+    if user is None:
+        raise HTTPException(status_code=401, detail=generic_error)
+    now = datetime.now(timezone.utc)
+    locked_until = user.pin_locked_until
+    if locked_until is not None:
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(status_code=429, detail="অনেকবার ভুল তথ্য দেওয়া হয়েছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।")
+        user.pin_locked_until = None
+        user.pin_failed_attempts = 0
+    if user.pin_hash:
+        raise HTTPException(status_code=409, detail="এই অ্যাকাউন্টে PIN আগে থেকেই সেট করা আছে। PIN দিয়ে লগইন করুন।")
+    if not password_hasher.verify(payload.password, user.password_hash):
+        user.pin_failed_attempts = (user.pin_failed_attempts or 0) + 1
+        if user.pin_failed_attempts >= 5:
+            user.pin_locked_until = now + timedelta(minutes=15)
+        db.commit()
+        raise HTTPException(status_code=401, detail=generic_error)
+    user.pin_hash = password_hasher.hash(payload.pin)
+    user.pin_failed_attempts = 0
+    user.pin_locked_until = None
+    db.commit()
+    return AuthOut(access_token=issue_token(user.id), user=user)
+
+
+@app.post("/api/v1/auth/pin/login", response_model=AuthOut)
+def pin_login(payload: PinLoginRequest, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.phone == payload.phone))
+    generic_error = "মোবাইল নম্বর অথবা PIN সঠিক নয়।"
+    if user is None:
+        raise HTTPException(status_code=401, detail=generic_error)
+    now = datetime.now(timezone.utc)
+    locked_until = user.pin_locked_until
+    if locked_until is not None:
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(status_code=429, detail="অনেকবার ভুল PIN দেওয়া হয়েছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।")
+        user.pin_locked_until = None
+        user.pin_failed_attempts = 0
+    if not user.pin_hash:
+        db.commit()
+        raise HTTPException(status_code=409, detail="এই পুরোনো অ্যাকাউন্টে PIN সেট করা নেই। নিরাপদ PIN পুনঃসেট প্রক্রিয়া প্রয়োজন।")
+    if not password_hasher.verify(payload.pin, user.pin_hash):
+        user.pin_failed_attempts = (user.pin_failed_attempts or 0) + 1
+        if user.pin_failed_attempts >= 5:
+            user.pin_locked_until = now + timedelta(minutes=15)
+        db.commit()
+        raise HTTPException(status_code=401, detail=generic_error)
+    user.pin_failed_attempts = 0
+    user.pin_locked_until = None
+    db.commit()
+    return AuthOut(access_token=issue_token(user.id), user=user)
+
+
 @app.post("/api/v1/auth/register", response_model=AuthOut)
 def register(payload:RegisterRequest, db:Session=Depends(get_db)):
     full_name = payload.full_name.strip()
@@ -390,6 +511,59 @@ def change_password(payload: PasswordChangeRequest, user: User = Depends(current
     user.password_hash = password_hasher.hash(payload.new_password)
     db.commit()
     return {"ok": True, "message": "পাসওয়ার্ড পরিবর্তন হয়েছে। নিরাপত্তার জন্য আবার লগইন করুন।"}
+
+
+@app.get("/api/v1/kyc/status")
+def kyc_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    docs = db.scalars(select(KycDocument).where(KycDocument.user_id == user.id)).all()
+    kinds = {item.document_type for item in docs}
+    return {
+        "status": "KYC_PENDING",
+        "nid_front_uploaded": "nid_front" in kinds,
+        "nid_back_uploaded": "nid_back" in kinds,
+        "verification_enabled": False,
+        "provider_configured": bool(os.getenv("BPAY_KYC_PROVIDER_ID") and os.getenv("BPAY_KYC_API_BASE_URL")),
+        "message": "NID নথি জমা থাকলেও অনুমোদিত KYC API যাচাই না করা পর্যন্ত অ্যাকাউন্ট Pending থাকবে।"
+    }
+
+
+@app.post("/api/v1/kyc/documents/{document_type}")
+async def upload_kyc_document(
+    document_type: str,
+    file: UploadFile = File(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if document_type not in {"nid_front", "nid_back"}:
+        raise HTTPException(status_code=400, detail="নথির ধরন সঠিক নয়।")
+    key = os.getenv("BPAY_KYC_DOCUMENT_ENCRYPTION_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="নিরাপদ KYC document encryption key কনফিগার না হওয়া পর্যন্ত আপলোড বন্ধ।")
+    try:
+        cipher = Fernet(key.encode("ascii"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="KYC document encryption configuration সঠিক নয়।")
+    allowed = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n", "image/webp": b"RIFF"}
+    mime = (file.content_type or "").lower()
+    if mime not in allowed:
+        raise HTTPException(status_code=415, detail="শুধু JPG, PNG অথবা WebP ছবি আপলোড করা যাবে।")
+    raw = await file.read(5 * 1024 * 1024 + 1)
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="প্রতিটি NID ছবির সর্বোচ্চ সাইজ ৫ MB।")
+    signature = allowed[mime]
+    if (mime == "image/jpeg" and not raw.startswith(signature)) or (mime == "image/png" and not raw.startswith(signature)) or (mime == "image/webp" and (len(raw) < 12 or not raw.startswith(b"RIFF") or raw[8:12] != b"WEBP")):
+        raise HTTPException(status_code=415, detail="ছবির ফাইলের ধরন যাচাই করা যায়নি।")
+    encrypted = cipher.encrypt(raw)
+    existing = db.scalar(select(KycDocument).where(KycDocument.user_id == user.id, KycDocument.document_type == document_type))
+    if existing:
+        existing.encrypted_content = encrypted
+        existing.mime_type = mime
+        existing.size_bytes = len(raw)
+        existing.created_at = datetime.now(timezone.utc)
+    else:
+        db.add(KycDocument(user_id=user.id, document_type=document_type, encrypted_content=encrypted, mime_type=mime, size_bytes=len(raw)))
+    db.commit()
+    return {"ok": True, "document_type": document_type, "status": "KYC_PENDING", "message": "নথি এনক্রিপ্ট করে নিরাপদে জমা হয়েছে; এখনো পরিচয় যাচাই হয়নি।"}
 
 
 @app.get("/api/v1/internal-wallet/status")

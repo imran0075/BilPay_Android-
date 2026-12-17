@@ -3,6 +3,7 @@ package com.bilpay.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import android.text.method.PasswordTransformationMethod
@@ -20,6 +21,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : Activity() {
+    private var pickedNidFront: Uri? = null
+    private var pickedNidBack: Uri? = null
     private var homeBalance: String? = null
     private var homeBalanceVisible = false
     private var homeBalanceLoading = false
@@ -108,6 +111,13 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Android, retained for the ZXing scanner result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 5201 || requestCode == 5202) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                if (requestCode == 5201) pickedNidFront = data.data else pickedNidBack = data.data
+                showInfo("NID ছবি নির্বাচন", if (requestCode == 5201) "NID-এর সামনের ছবি নির্বাচন হয়েছে।" else "NID-এর পেছনের ছবি নির্বাচন হয়েছে।")
+            }
+            return
+        }
         val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (result != null) {
             if (result.contents.isNullOrBlank()) {
@@ -439,6 +449,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAuthForm(register: Boolean) {
+        if (register) { pickedNidFront = null; pickedNidBack = null }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
@@ -453,30 +464,35 @@ class MainActivity : Activity() {
             inputType = android.text.InputType.TYPE_CLASS_PHONE
             setSingleLine(true)
         }
-        val password = EditText(this).apply {
-            hint = if (register) "পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)" else "পাসওয়ার্ড"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val pin = EditText(this).apply {
+            hint = "৫ সংখ্যার PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
             setSingleLine(true)
         }
-        val confirmPassword = EditText(this).apply {
-            hint = "পাসওয়ার্ড আবার লিখুন"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val confirmPin = EditText(this).apply {
+            hint = "PIN আবার লিখুন"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
             setSingleLine(true)
         }
-        val showPassword = CheckBox(this).apply { text = "পাসওয়ার্ড দেখান" }
-        showPassword.setOnCheckedChangeListener { _, checked ->
+        val showPin = CheckBox(this).apply { text = "PIN দেখান" }
+        showPin.setOnCheckedChangeListener { _, checked ->
             val method = if (checked) null else PasswordTransformationMethod.getInstance()
-            password.transformationMethod = method
-            if (register) confirmPassword.transformationMethod = method
-            password.setSelection(password.text.length)
-            if (register) confirmPassword.setSelection(confirmPassword.text.length)
+            pin.transformationMethod = method
+            if (register) confirmPin.transformationMethod = method
+            pin.setSelection(pin.text.length)
+            if (register) confirmPin.setSelection(confirmPin.text.length)
         }
         val terms = CheckBox(this).apply {
             text = "আমি BPay-এর শর্তাবলি ও গোপনীয়তা নীতিতে সম্মত"
             textSize = 14f
         }
+        val nidFrontButton = Button(this).apply { text = "NID-এর সামনের ছবি নির্বাচন"; setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "image/*" }, 5201) } }
+        val nidBackButton = Button(this).apply { text = "NID-এর পেছনের ছবি নির্বাচন"; setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "image/*" }, 5202) } }
+        val nidHint = text("JPG, PNG বা WebP; প্রতিটি সর্বোচ্চ ৫ MB। জমা হলে KYC Pending থাকবে।", 12f, muted)
         val termsLinks = text("শর্তাবলি ও গোপনীয়তা নীতি পড়ুন", 13f, green).apply {
             setPadding(0, dp(4), 0, dp(8))
             setOnClickListener {
@@ -489,10 +505,13 @@ class MainActivity : Activity() {
         }
         if (register) form.addView(fullName)
         form.addView(phone)
-        form.addView(password)
-        if (register) form.addView(confirmPassword)
-        form.addView(showPassword)
+        form.addView(pin)
+        if (register) form.addView(confirmPin)
+        form.addView(showPin)
         if (register) {
+            form.addView(nidFrontButton)
+            form.addView(nidBackButton)
+            form.addView(nidHint)
             form.addView(terms)
             form.addView(termsLinks)
         }
@@ -502,24 +521,28 @@ class MainActivity : Activity() {
             .setView(form)
             .setNegativeButton("বাতিল", null)
             .setPositiveButton(if (register) "অ্যাকাউন্ট তৈরি" else "লগইন", null)
+            .apply {
+                if (!register) setNeutralButton("পুরোনো অ্যাকাউন্ট: PIN সেট") { _, _ -> showLegacyPinMigration() }
+            }
             .create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val mobile = normalizeBdPhone(phone.text.toString())
-                        val pass = password.text.toString()
+                        val pinValue = pin.text.toString()
                         val nameValue = fullName.text.toString().trim()
-                        val confirmValue = confirmPassword.text.toString()
+                        val confirmValue = confirmPin.text.toString()
                         val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
                         val invalidName = register && (nameValue.length !in 2..80)
-                        val shortPassword = register && pass.length < 10
-                        val mismatch = register && pass != confirmValue
+                        val invalidPin = !pinValue.matches(Regex("^[0-9]{5}$"))
+                        val mismatch = register && pinValue != confirmValue
                         val missingTerms = register && !terms.isChecked
                         val validationMessage = when {
                             invalidName -> "আপনার পূর্ণ নাম ২ থেকে ৮০ অক্ষরের মধ্যে লিখুন।"
                             invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
-                            pass.isBlank() -> "পাসওয়ার্ড লিখুন।"
-                            shortPassword -> "পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
-                            mismatch -> "দুইবার দেওয়া পাসওয়ার্ড মিলছে না।"
+                            invalidPin -> "ঠিক ৫ সংখ্যার PIN লিখুন।"
+                            mismatch -> "দুইবার দেওয়া PIN মিলছে না।"
+                            register && pickedNidFront == null -> "NID-এর সামনের ছবি নির্বাচন করুন।"
+                            register && pickedNidBack == null -> "NID-এর পেছনের ছবি নির্বাচন করুন।"
                             missingTerms -> "অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।"
                             else -> ""
                         }
@@ -536,7 +559,7 @@ class MainActivity : Activity() {
                             var message = "সার্ভারে সংযোগ করা যায়নি।"
                             var ok = false
                             try {
-                                val endpoint = if (register) "/api/v1/auth/register" else "/api/v1/auth/login"
+                                val endpoint = if (register) "/api/v1/auth/pin/register" else "/api/v1/auth/pin/login"
                                 val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + endpoint).openConnection() as HttpURLConnection).apply {
                                     requestMethod = "POST"
                                     connectTimeout = 90000
@@ -546,7 +569,7 @@ class MainActivity : Activity() {
                                 }
                                 val body = JSONObject().apply {
                                     put("phone", mobile)
-                                    put("password", pass)
+                                    put("pin", pinValue)
                                     if (register) {
                                         put("full_name", nameValue)
                                         put("terms_accepted", true)
@@ -559,10 +582,16 @@ class MainActivity : Activity() {
                                 connection.disconnect()
                                 val json = JSONObject(response)
                                 if (code in 200..299 && json.has("access_token")) {
-                                    securePrefs().edit().putString("access_token", json.getString("access_token"))
+                                    val sessionToken = json.getString("access_token")
+                                    securePrefs().edit().putString("access_token", sessionToken)
                                         .putString("account_phone", mobile).apply()
                                     ok = true
-                                    message = "আপনার অ্যাকাউন্ট সফলভাবে " + if (register) "তৈরি হয়েছে।" else "লগইন হয়েছে।"
+                                    message = if (register) {
+                                        val frontUploaded = uploadKycDocument(sessionToken, "nid_front", pickedNidFront!!)
+                                        val backUploaded = uploadKycDocument(sessionToken, "nid_back", pickedNidBack!!)
+                                        if (frontUploaded && backUploaded) "আপনার অ্যাকাউন্ট তৈরি হয়েছে। NID নথি জমা হয়েছে; KYC Pending।"
+                                        else "অ্যাকাউন্ট তৈরি হয়েছে, কিন্তু NID আপলোড সম্পন্ন হয়নি। নিরাপদ স্টোরেজ কনফিগার হলে আবার আপলোড করুন।"
+                                    } else "আপনার অ্যাকাউন্টে লগইন হয়েছে।"
                                 } else {
                                     val detail = json.opt("detail")
                                     message = if (detail is String) detail else "অনুরোধটি সম্পন্ন হয়নি (HTTP $code)।"
@@ -583,6 +612,135 @@ class MainActivity : Activity() {
                 }
                 dialog.show()
             }
+    }
+
+    private fun showLegacyPinMigration() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val phone = EditText(this).apply {
+            hint = "পুরোনো অ্যাকাউন্টের মোবাইল নম্বর"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            setSingleLine(true)
+        }
+        val password = EditText(this).apply {
+            hint = "বর্তমান পাসওয়ার্ড"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine(true)
+        }
+        val pin = EditText(this).apply {
+            hint = "নতুন ৫ সংখ্যার PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
+            setSingleLine(true)
+        }
+        val confirm = EditText(this).apply {
+            hint = "নতুন PIN আবার লিখুন"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
+            setSingleLine(true)
+        }
+        form.addView(phone); form.addView(password); form.addView(pin); form.addView(confirm)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("পুরোনো BPay অ্যাকাউন্ট")
+            .setMessage("বর্তমান পাসওয়ার্ড যাচাই করে নতুন PIN সেট হবে। আপনার পুরোনো পাসওয়ার্ড পরিবর্তন হবে না।")
+            .setView(form)
+            .setNegativeButton("বাতিল", null)
+            .setPositiveButton("PIN সেট করুন", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val mobile = normalizeBdPhone(phone.text.toString())
+                        val oldPassword = password.text.toString()
+                        val newPin = pin.text.toString()
+                        if (!mobile.matches(Regex("^01[3-9][0-9]{8}$")) || oldPassword.isBlank() ||
+                            !newPin.matches(Regex("^[0-9]{5}$")) || newPin != confirm.text.toString()) {
+                            showInfo("তথ্য যাচাই করুন", "সঠিক মোবাইল নম্বর, বর্তমান পাসওয়ার্ড এবং মিল থাকা ৫ সংখ্যার PIN দিন।")
+                            return@setOnClickListener
+                        }
+                        val progress = android.app.ProgressDialog(this).apply {
+                            setMessage("পুরোনো অ্যাকাউন্ট যাচাই হচ্ছে…")
+                            setCancelable(false)
+                            show()
+                        }
+                        Thread {
+                            var ok = false
+                            var message = "সার্ভারের সঙ্গে যোগাযোগ করা যায়নি।"
+                            try {
+                                val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + "/api/v1/auth/pin/migrate").openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "POST"
+                                    connectTimeout = 30000
+                                    readTimeout = 30000
+                                    doOutput = true
+                                    setRequestProperty("Content-Type", "application/json")
+                                }
+                                val body = JSONObject().put("phone", mobile).put("password", oldPassword).put("pin", newPin).toString()
+                                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                                val code = connection.responseCode
+                                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                                val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                connection.disconnect()
+                                val json = JSONObject(response)
+                                if (code in 200..299 && json.has("access_token")) {
+                                    securePrefs().edit().putString("access_token", json.getString("access_token"))
+                                        .putString("account_phone", mobile).apply()
+                                    ok = true
+                                    message = "পুরোনো অ্যাকাউন্টে PIN সেট হয়েছে। এখন থেকে PIN দিয়ে লগইন করতে পারবেন।"
+                                } else {
+                                    val detail = json.opt("detail")
+                                    message = if (detail is String) detail else "অনুরোধটি সম্পন্ন হয়নি (HTTP $code)।"
+                                }
+                            } catch (e: Exception) {
+                                message = "সমস্যা হয়েছে: " + (e.localizedMessage ?: "অজানা ত্রুটি")
+                            }
+                            runOnUiThread {
+                                progress.dismiss()
+                                if (ok) { resetHomeBalance(); recreate() }
+                                showInfo(if (ok) "সফল" else "PIN সেট হয়নি", message)
+                            }
+                        }.start()
+                        dialog.dismiss()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun uploadKycDocument(token: String, documentType: String, uri: Uri): Boolean {
+        return try {
+            val mime = contentResolver.getType(uri) ?: return false
+            if (mime !in setOf("image/jpeg", "image/png", "image/webp")) return false
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return false
+            if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) return false
+            val boundary = "BPayKyc" + System.currentTimeMillis().toString()
+            val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + "/api/v1/kyc/documents/" + documentType).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+            connection.outputStream.use { out ->
+                out.write("--$boundary\r\n".toByteArray())
+                out.write("Content-Disposition: form-data; name=\"file\"; filename=\"$documentType\"\r\n".toByteArray())
+                out.write("Content-Type: $mime\r\n\r\n".toByteArray())
+                out.write(bytes)
+                out.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            connection.disconnect()
+            code in 200..299 && JSONObject(response).optBoolean("ok", false)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun showSupport() {
