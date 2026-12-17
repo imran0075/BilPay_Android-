@@ -331,7 +331,7 @@ class MainActivity : Activity() {
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
         val next = EditText(this).apply {
-            hint = "নতুন পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)"
+            hint = "নতুন পাসওয়ার্ড (৫ সংখ্যার)"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
@@ -347,7 +347,7 @@ class MainActivity : Activity() {
         }
         android.app.AlertDialog.Builder(this)
             .setTitle("পাসওয়ার্ড পরিবর্তন")
-            .setMessage("নতুন পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।")
+            .setMessage("নতুন পাসওয়ার্ড ঠিক ৫ সংখ্যার হতে হবে।")
             .setView(wrap)
             .setNegativeButton("বাতিল", null)
             .setPositiveButton("পরিবর্তন", null)
@@ -356,8 +356,8 @@ class MainActivity : Activity() {
                     dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val oldPass = current.text.toString()
                         val newPass = next.text.toString()
-                        if (oldPass.isBlank() || newPass.length < 10 || newPass != confirm.text.toString()) {
-                            showInfo("তথ্য যাচাই", "বর্তমান পাসওয়ার্ড দিন, নতুন পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের রাখুন এবং দুইবার একইভাবে লিখুন।")
+                        if (!(oldPass.matches(Regex("^[0-9]{5}$")) || oldPass.matches(Regex("^[0-9]{10}$"))) || !newPass.matches(Regex("^[0-9]{5}$")) || newPass != confirm.text.toString()) {
+                            showInfo("তথ্য যাচাই", "বর্তমান পাসওয়ার্ডটি ৫ বা পুরোনো ১০ সংখ্যার দিন। নতুন পাসওয়ার্ড ঠিক ৫ সংখ্যার হতে হবে এবং দুইবার মিলতে হবে।")
                             return@setOnClickListener
                         }
                         sendAccountRequest(token, "/api/v1/auth/change-password", "POST",
@@ -454,7 +454,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val password = EditText(this).apply {
-            hint = if (register) "পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)" else "পাসওয়ার্ড"
+            hint = if (register) "পাসওয়ার্ড (৫ সংখ্যার)" else "পাসওয়ার্ড (৫ অথবা পুরোনো ১০ সংখ্যা)"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
             setSingleLine(true)
@@ -466,6 +466,10 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val showPassword = CheckBox(this).apply { text = "পাসওয়ার্ড দেখান" }
+        val forgotPassword = text("পাসওয়ার্ড ভুলে গেছেন?", 14f, green, true).apply {
+            setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener { showForgotPassword() }
+        }
         showPassword.setOnCheckedChangeListener { _, checked ->
             val method = if (checked) null else PasswordTransformationMethod.getInstance()
             password.transformationMethod = method
@@ -492,6 +496,7 @@ class MainActivity : Activity() {
         form.addView(password)
         if (register) form.addView(confirmPassword)
         form.addView(showPassword)
+        if (!register) form.addView(forgotPassword)
         if (register) {
             form.addView(terms)
             form.addView(termsLinks)
@@ -511,14 +516,14 @@ class MainActivity : Activity() {
                         val confirmValue = confirmPassword.text.toString()
                         val invalidPhone = !mobile.matches(Regex("^01[3-9][0-9]{8}$"))
                         val invalidName = register && (nameValue.length !in 2..80)
-                        val shortPassword = register && pass.length < 10
+                        val shortPassword = register && !pass.matches(Regex("^[0-9]{5}$"))
                         val mismatch = register && pass != confirmValue
                         val missingTerms = register && !terms.isChecked
                         val validationMessage = when {
                             invalidName -> "আপনার পূর্ণ নাম ২ থেকে ৮০ অক্ষরের মধ্যে লিখুন।"
                             invalidPhone -> "সঠিক বাংলাদেশি ১১ সংখ্যার মোবাইল নম্বর দিন। উদাহরণ: 01XXXXXXXXX অথবা +8801XXXXXXXXX"
                             pass.isBlank() -> "পাসওয়ার্ড লিখুন।"
-                            shortPassword -> "পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।"
+                            shortPassword -> "নতুন পাসওয়ার্ড ঠিক ৫ সংখ্যার হতে হবে।"
                             mismatch -> "দুইবার দেওয়া পাসওয়ার্ড মিলছে না।"
                             missingTerms -> "অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।"
                             else -> ""
@@ -577,6 +582,151 @@ class MainActivity : Activity() {
                                     recreate()
                                 }
                                 showInfo(if (ok) "সফল" else "অ্যাকাউন্ট সমস্যা", message)
+                            }
+                        }.start()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun showForgotPassword() {
+        val phoneField = EditText(this).apply {
+            hint = "নিবন্ধিত মোবাইল নম্বর (01XXXXXXXXX)"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            setSingleLine(true)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("পাসওয়ার্ড রিসেট")
+            .setMessage("আপনার BPay অ্যাকাউন্টে নিবন্ধিত নম্বর দিন।")
+            .setView(phoneField)
+            .setNegativeButton("বাতিল", null)
+            .setPositiveButton("OTP পাঠান", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val mobile = normalizeBdPhone(phoneField.text.toString())
+                        if (!mobile.matches(Regex("^01[3-9][0-9]{8}$"))) {
+                            showInfo("নম্বর যাচাই", "সঠিক নিবন্ধিত ১১ সংখ্যার মোবাইল নম্বর দিন।")
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        val progress = android.app.ProgressDialog(this).apply {
+                            setMessage("OTP পাঠানোর অনুরোধ করা হচ্ছে…")
+                            setCancelable(false)
+                            show()
+                        }
+                        Thread {
+                            var code = 0
+                            var response = ""
+                            try {
+                                val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + "/api/v1/auth/forgot-password").openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "POST"
+                                    connectTimeout = 20000
+                                    readTimeout = 20000
+                                    doOutput = true
+                                    setRequestProperty("Content-Type", "application/json")
+                                    setRequestProperty("Accept", "application/json")
+                                }
+                                connection.outputStream.use {
+                                    it.write(JSONObject().put("phone", mobile).toString().toByteArray(Charsets.UTF_8))
+                                }
+                                code = connection.responseCode
+                                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                                response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                connection.disconnect()
+                            } catch (_: Exception) { }
+                            runOnUiThread {
+                                progress.dismiss()
+                                if (code in 200..299) {
+                                    showInfo("OTP অনুরোধ", "নম্বরটি নিবন্ধিত থাকলে ৫ মিনিটের জন্য OTP পাঠানো হয়েছে। SMS না এলে নম্বর ও SMS Gateway সংযোগ যাচাই করুন।")
+                                    showPasswordResetConfirm(mobile)
+                                } else {
+                                    val detail = try { JSONObject(response).optString("detail") } catch (_: Exception) { "" }
+                                    showInfo("OTP পাঠানো যায়নি", detail.ifBlank { "SMS OTP সেবা এখনো সংযুক্ত হয়নি অথবা সার্ভারে সমস্যা হয়েছে।" })
+                                }
+                            }
+                        }.start()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun showPasswordResetConfirm(mobile: String) {
+        val otp = EditText(this).apply {
+            hint = "৬ সংখ্যার OTP"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        val next = EditText(this).apply {
+            hint = "নতুন ৫ সংখ্যার পাসওয়ার্ড"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine(true)
+        }
+        val confirm = EditText(this).apply {
+            hint = "নতুন পাসওয়ার্ড আবার লিখুন"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(otp); addView(next); addView(confirm)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("OTP যাচাই ও নতুন পাসওয়ার্ড")
+            .setMessage("SMS-এ পাওয়া OTP দিন। নতুন পাসওয়ার্ড ঠিক ৫ সংখ্যার হবে।")
+            .setView(wrap)
+            .setNegativeButton("বাতিল", null)
+            .setPositiveButton("পাসওয়ার্ড পরিবর্তন", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val code = otp.text.toString().trim()
+                        val password = next.text.toString()
+                        if (!code.matches(Regex("^[0-9]{6}$")) ||
+                            !password.matches(Regex("^[0-9]{5}$")) ||
+                            password != confirm.text.toString()) {
+                            showInfo("তথ্য যাচাই", "৬ সংখ্যার OTP দিন এবং নতুন ৫ সংখ্যার পাসওয়ার্ড দুইবার একইভাবে লিখুন।")
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        val progress = android.app.ProgressDialog(this).apply {
+                            setMessage("OTP যাচাই করে পাসওয়ার্ড পরিবর্তন হচ্ছে…")
+                            setCancelable(false)
+                            show()
+                        }
+                        Thread {
+                            var requestCode = 0
+                            var body = ""
+                            try {
+                                val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + "/api/v1/auth/reset-password").openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "POST"
+                                    connectTimeout = 20000
+                                    readTimeout = 20000
+                                    doOutput = true
+                                    setRequestProperty("Content-Type", "application/json")
+                                    setRequestProperty("Accept", "application/json")
+                                }
+                                val payload = JSONObject().put("phone", mobile).put("otp", code).put("new_password", password)
+                                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                                requestCode = connection.responseCode
+                                val stream = if (requestCode in 200..299) connection.inputStream else connection.errorStream
+                                body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                connection.disconnect()
+                            } catch (_: Exception) { }
+                            runOnUiThread {
+                                progress.dismiss()
+                                if (requestCode in 200..299) {
+                                    showInfo("পাসওয়ার্ড পরিবর্তন হয়েছে", "এখন নিবন্ধিত মোবাইল নম্বর ও নতুন ৫ সংখ্যার পাসওয়ার্ড দিয়ে লগইন করুন।")
+                                    showAuthForm(false)
+                                } else {
+                                    val detail = try { JSONObject(body).optString("detail") } catch (_: Exception) { "" }
+                                    showInfo("রিসেট সম্পন্ন হয়নি", detail.ifBlank { "OTP সঠিক নয়, মেয়াদ শেষ, অথবা সার্ভারে সমস্যা হয়েছে।" })
+                                }
                             }
                         }.start()
                     }
