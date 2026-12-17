@@ -733,12 +733,12 @@ class MainActivity : Activity() {
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         val phone = EditText(this).apply { hint = "প্রাপকের BPay নম্বর"; inputType = android.text.InputType.TYPE_CLASS_PHONE }
         val amount = EditText(this).apply { hint = "পরিমাণ (৳)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
-        val pin = EditText(this).apply {
-            hint = "৫ সংখ্যার Transaction PIN"
+        val password = EditText(this).apply {
+            hint = "আপনার ৫ সংখ্যার পাসওয়ার্ড"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
-        form.addView(phone); form.addView(amount); form.addView(pin)
+        form.addView(phone); form.addView(amount); form.addView(password)
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Sandbox Send Money")
             .setMessage("ফি ৳০ • শুধু পরীক্ষামূলক ব্যালেন্স স্থানান্তর হবে।")
@@ -751,8 +751,8 @@ class MainActivity : Activity() {
                 val recipient = normalizeBdPhone(phone.text.toString())
                 val value = amount.text.toString().trim()
                 val decimal = value.toBigDecimalOrNull()
-                if (!recipient.matches(Regex("^01[3-9][0-9]{8}$")) || decimal == null || decimal <= java.math.BigDecimal.ZERO || decimal.scale() > 2 || decimal > java.math.BigDecimal("10000") || !pin.text.toString().matches(Regex("^\\d{5}$"))) {
-                    showInfo("তথ্য যাচাই", "সঠিক প্রাপকের নম্বর, পরিমাণ এবং ৫ সংখ্যার Transaction PIN দিন।")
+                if (!recipient.matches(Regex("^01[3-9][0-9]{8}$")) || decimal == null || decimal <= java.math.BigDecimal.ZERO || decimal.scale() > 2 || decimal > java.math.BigDecimal("10000") || !password.text.toString().matches(Regex("^\\d{5}$"))) {
+                    showInfo("তথ্য যাচাই", "সঠিক প্রাপকের নম্বর, পরিমাণ এবং ৫ সংখ্যার পাসওয়ার্ড দিন।")
                     return@setOnClickListener
                 }
                 dialog.dismiss()
@@ -761,7 +761,7 @@ class MainActivity : Activity() {
                     var message = "অনুরোধ সম্পন্ন হয়নি।"
                     var success = false
                     try {
-                        val payload = JSONObject().put("recipient_phone", recipient).put("amount", decimal.setScale(2, java.math.RoundingMode.UNNECESSARY).toPlainString()).put("transaction_pin", pin.text.toString())
+                        val payload = JSONObject().put("recipient_phone", recipient).put("amount", decimal.setScale(2, java.math.RoundingMode.UNNECESSARY).toPlainString()).put("password", password.text.toString())
                         val (code, body) = sandboxRequest("POST", "/api/v1/sandbox/transfers/internal", token, payload, java.util.UUID.randomUUID().toString())
                         val json = JSONObject(body)
                         if (code in 200..299) {
