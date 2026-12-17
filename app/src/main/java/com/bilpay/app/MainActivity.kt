@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     private fun checkForUpdate() {
         Thread {
             try {
-                val connection = (URL("https://raw.githubusercontent.com/imran0075/BPay_Android-/main/version.json").openConnection() as HttpURLConnection).apply {
+                val connection = (URL("https://raw.githubusercontent.com/imran0075/BilPay_Android-/main/version.json").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10000
                     readTimeout = 10000
                     setRequestProperty("Cache-Control", "no-cache")
