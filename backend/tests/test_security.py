@@ -5,6 +5,8 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///./test_bilpay_security.db")
 os.environ.setdefault("BILPAY_JWT_SECRET", "test-only-secret-that-is-long-enough-123456")
 os.environ.setdefault("BILPAY_TEST_MODE", "true")
 os.environ.setdefault("BILPAY_ADMIN_PHONES", "01799999999")
+os.environ.setdefault("BPAY_NID_ENCRYPTION_KEY", "test-only-nid-encryption-key-32chars")
+os.environ.setdefault("BPAY_NID_HASH_KEY", "test-only-nid-hash-secret-32-chars")
 
 from fastapi.testclient import TestClient
 from app.main import app
@@ -16,9 +18,11 @@ def test_client():
 
 def register(client):
     phone = "017" + str(uuid4().int % 100_000_000).zfill(8)
+    nid = str(uuid4().int % 10_000_000_000).zfill(10)
     response = client.post(
         "/api/v1/auth/register",
-        json={"phone": phone, "password": "test-password-123", "full_name": "Test User"},
+        json={"phone": phone, "password": "test-password-123", "full_name": "Test User",
+              "nid_number": nid, "transaction_pin": "12345", "nid_consent": True},
     )
     assert response.status_code == 200
     return response.json()["access_token"], phone
@@ -128,6 +132,9 @@ def test_registration_response_never_exposes_password_or_password_hash():
                 "phone": "017" + str(uuid4().int % 100_000_000).zfill(8),
                 "password": "test-password-123",
                 "full_name": "Privacy Test",
+                "nid_number": str(uuid4().int % 10_000_000_000).zfill(10),
+                "transaction_pin": "12345",
+                "nid_consent": True,
             },
         )
 
