@@ -61,7 +61,7 @@ def test_kyc_documents_require_encryption_key(monkeypatch):
         response = client.post(
             "/api/v1/kyc/documents/nid_front",
             headers={"Authorization": f"Bearer {token}"},
-            files={"file": ("front.png", b"\\x89PNG\\r\\n\\x1a\\nrest", "image/png")},
+            files={"file": ("front.png", b"\x89PNG\r\n\x1a\nrest", "image/png")},
         )
     assert response.status_code == 503
 
@@ -73,11 +73,11 @@ def test_nid_front_and_back_are_encrypted_and_remain_pending(monkeypatch):
         headers = {"Authorization": f"Bearer {token}"}
         front = client.post(
             "/api/v1/kyc/documents/nid_front", headers=headers,
-            files={"file": ("front.png", b"\\x89PNG\\r\\n\\x1a\\nfront-image", "image/png")},
+            files={"file": ("front.png", b"\x89PNG\r\n\x1a\nfront-image", "image/png")},
         )
         back = client.post(
             "/api/v1/kyc/documents/nid_back", headers=headers,
-            files={"file": ("back.jpg", b"\\xff\\xd8\\xffback-image", "image/jpeg")},
+            files={"file": ("back.jpg", b"\xff\\xd8\xffback-image", "image/jpeg")},
         )
         status = client.get("/api/v1/kyc/status", headers=headers)
     assert front.status_code == 200
