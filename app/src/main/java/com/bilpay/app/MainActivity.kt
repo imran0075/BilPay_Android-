@@ -627,11 +627,11 @@ class MainActivity : Activity() {
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
             connection.outputStream.use { out ->
-                out.write("--$boundary\\r\\n".toByteArray())
-                out.write("Content-Disposition: form-data; name=\\\"file\\\"; filename=\\\"$documentType\\\"\\r\\n".toByteArray())
-                out.write("Content-Type: $mime\\r\\n\\r\\n".toByteArray())
+                out.write("--$boundary\r\n".toByteArray())
+                out.write("Content-Disposition: form-data; name=\"file\"; filename=\"$documentType\"\r\n".toByteArray())
+                out.write("Content-Type: $mime\r\n\r\n".toByteArray())
                 out.write(bytes)
-                out.write("\\r\\n--$boundary--\\r\\n".toByteArray())
+                out.write("\r\n--$boundary--\r\n".toByteArray())
             }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
