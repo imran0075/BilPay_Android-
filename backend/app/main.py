@@ -1,18 +1,20 @@
 import os
 import uuid
+import hashlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Literal, Optional
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from pwdlib import PasswordHash
-from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean, text, inspect as sqlalchemy_inspect
+from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean, text, LargeBinary, inspect as sqlalchemy_inspect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
+from cryptography.fernet import Fernet
 
 db_url = os.getenv("DATABASE_URL", "").strip()
 if not db_url:
@@ -40,6 +42,17 @@ class User(Base):
     terms_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+class KycDocument(Base):
+    __tablename__ = "kyc_documents"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    document_type: Mapped[str] = mapped_column(String(16))
+    encrypted_content: Mapped[bytes] = mapped_column(LargeBinary)
+    mime_type: Mapped[str] = mapped_column(String(40))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
 
 class Wallet(Base):
     __tablename__ = "wallets"
@@ -464,6 +477,59 @@ def change_password(payload: PasswordChangeRequest, user: User = Depends(current
     user.password_hash = password_hasher.hash(payload.new_password)
     db.commit()
     return {"ok": True, "message": "পাসওয়ার্ড পরিবর্তন হয়েছে। নিরাপত্তার জন্য আবার লগইন করুন।"}
+
+
+@app.get("/api/v1/kyc/status")
+def kyc_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    docs = db.scalars(select(KycDocument).where(KycDocument.user_id == user.id)).all()
+    kinds = {item.document_type for item in docs}
+    return {
+        "status": "KYC_PENDING",
+        "nid_front_uploaded": "nid_front" in kinds,
+        "nid_back_uploaded": "nid_back" in kinds,
+        "verification_enabled": False,
+        "provider_configured": bool(os.getenv("BPAY_KYC_PROVIDER_ID") and os.getenv("BPAY_KYC_API_BASE_URL")),
+        "message": "NID নথি জমা থাকলেও অনুমোদিত KYC API যাচাই না করা পর্যন্ত অ্যাকাউন্ট Pending থাকবে।"
+    }
+
+
+@app.post("/api/v1/kyc/documents/{document_type}")
+async def upload_kyc_document(
+    document_type: str,
+    file: UploadFile = File(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if document_type not in {"nid_front", "nid_back"}:
+        raise HTTPException(status_code=400, detail="নথির ধরন সঠিক নয়।")
+    key = os.getenv("BPAY_KYC_DOCUMENT_ENCRYPTION_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="নিরাপদ KYC document encryption key কনফিগার না হওয়া পর্যন্ত আপলোড বন্ধ।")
+    try:
+        cipher = Fernet(key.encode("ascii"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="KYC document encryption configuration সঠিক নয়।")
+    allowed = {"image/jpeg": b"\\xff\\xd8\\xff", "image/png": b"\\x89PNG\\r\\n\\x1a\\n", "image/webp": b"RIFF"}
+    mime = (file.content_type or "").lower()
+    if mime not in allowed:
+        raise HTTPException(status_code=415, detail="শুধু JPG, PNG অথবা WebP ছবি আপলোড করা যাবে।")
+    raw = await file.read(5 * 1024 * 1024 + 1)
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="প্রতিটি NID ছবির সর্বোচ্চ সাইজ ৫ MB।")
+    signature = allowed[mime]
+    if (mime == "image/jpeg" and not raw.startswith(signature)) or (mime == "image/png" and not raw.startswith(signature)) or (mime == "image/webp" and (len(raw) < 12 or not raw.startswith(b"RIFF") or raw[8:12] != b"WEBP")):
+        raise HTTPException(status_code=415, detail="ছবির ফাইলের ধরন যাচাই করা যায়নি।")
+    encrypted = cipher.encrypt(raw)
+    existing = db.scalar(select(KycDocument).where(KycDocument.user_id == user.id, KycDocument.document_type == document_type))
+    if existing:
+        existing.encrypted_content = encrypted
+        existing.mime_type = mime
+        existing.size_bytes = len(raw)
+        existing.created_at = datetime.now(timezone.utc)
+    else:
+        db.add(KycDocument(user_id=user.id, document_type=document_type, encrypted_content=encrypted, mime_type=mime, size_bytes=len(raw)))
+    db.commit()
+    return {"ok": True, "document_type": document_type, "status": "KYC_PENDING", "message": "নথি এনক্রিপ্ট করে নিরাপদে জমা হয়েছে; এখনো পরিচয় যাচাই হয়নি।"}
 
 
 @app.get("/api/v1/internal-wallet/status")
