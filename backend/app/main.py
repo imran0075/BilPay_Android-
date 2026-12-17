@@ -509,7 +509,7 @@ async def upload_kyc_document(
         cipher = Fernet(key.encode("ascii"))
     except Exception:
         raise HTTPException(status_code=503, detail="KYC document encryption configuration সঠিক নয়।")
-    allowed = {"image/jpeg": b"\\xff\\xd8\\xff", "image/png": b"\\x89PNG\\r\\n\\x1a\\n", "image/webp": b"RIFF"}
+    allowed = {"image/jpeg": b"\xff\\xd8\\xff", "image/png": b"\x89PNG\\r\\n\\x1a\\n", "image/webp": b"RIFF"}
     mime = (file.content_type or "").lower()
     if mime not in allowed:
         raise HTTPException(status_code=415, detail="শুধু JPG, PNG অথবা WebP ছবি আপলোড করা যাবে।")
