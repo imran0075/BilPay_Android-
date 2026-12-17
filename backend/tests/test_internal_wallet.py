@@ -14,7 +14,8 @@ def register(client, prefix="017"):
     response = client.post("/api/v1/auth/register", json={
         "phone": phone,
         "password": "test-password-123",
-        "full_name": "Internal Wallet User"
+        "full_name": "Internal Wallet User",
+        "terms_accepted": True
     })
     assert response.status_code == 200
     return phone, {"Authorization": f"Bearer {response.json()['access_token']}"}
