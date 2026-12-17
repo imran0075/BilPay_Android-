@@ -146,6 +146,19 @@ class ServiceConfig(Base):
     visible: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
+
+class KycCase(Base):
+    """KYC state only; identity documents and biometrics are never stored in this table."""
+    __tablename__ = "kyc_cases"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    provider_id: Mapped[str] = mapped_column(String(60), default="")
+    status: Mapped[str] = mapped_column(String(24), default="NOT_STARTED")
+    provider_reference: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
 def get_db():
     db = SessionLocal()
     try:
@@ -742,3 +755,45 @@ def initiate_payment(payload:PaymentIntentRequest,user:User=Depends(current_user
     provider=next((x for x in PROVIDERS if x["id"]==payload.provider_id),None)
     if provider is None: raise HTTPException(status_code=404,detail="অজানা পেমেন্ট প্রোভাইডার")
     raise HTTPException(status_code=503,detail={"code":"PROVIDER_API_NOT_CONFIGURED","message":"এই প্রোভাইডারের অনুমোদিত API এখনো সংযুক্ত হয়নি। কোনো টাকা কাটা হয়নি।","provider":provider["id"]})
+
+@app.get("/api/v1/kyc/status")
+def kyc_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    case = db.scalar(select(KycCase).where(KycCase.user_id == user.id))
+    if case is None:
+        return {
+            "case_id": None,
+            "status": "NOT_STARTED",
+            "provider_id": "",
+            "provider_configured": bool(os.getenv("BPAY_KYC_PROVIDER_ID", "").strip() and os.getenv("BPAY_KYC_API_BASE_URL", "").strip()),
+            "document_submission_enabled": False,
+            "verification_enabled": False,
+            "message": "KYC API প্রস্তুতির পর্যায়ে আছে; অনুমোদিত প্রদানকারীর সংযোগ না হওয়া পর্যন্ত কোনো নথি জমা বা যাচাই হবে না।"
+        }
+    return {
+        "case_id": case.case_id,
+        "status": case.status,
+        "provider_id": case.provider_id,
+        "provider_configured": bool(os.getenv("BPAY_KYC_PROVIDER_ID", "").strip() and os.getenv("BPAY_KYC_API_BASE_URL", "").strip()),
+        "document_submission_enabled": False,
+        "verification_enabled": False,
+        "message": "প্রকৃত যাচাইয়ের জন্য অনুমোদিত KYC প্রদানকারীর API adapter সক্রিয় করা প্রয়োজন।"
+    }
+
+
+@app.post("/api/v1/kyc/start")
+def kyc_start(user: User = Depends(current_user)):
+    # Deliberately fail closed until an authorized provider and its integration
+    # contract have been configured and reviewed. Never accept identity data here.
+    provider_id = os.getenv("BPAY_KYC_PROVIDER_ID", "").strip()
+    api_base_url = os.getenv("BPAY_KYC_API_BASE_URL", "").strip()
+    adapter_enabled = os.getenv("BPAY_KYC_ADAPTER_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if not provider_id or not api_base_url or not adapter_enabled:
+        raise HTTPException(status_code=503, detail={
+            "code": "KYC_PROVIDER_NOT_CONFIGURED",
+            "message": "অনুমোদিত KYC প্রদানকারীর API ও নিরাপদ adapter কনফিগার না হওয়া পর্যন্ত KYC শুরু করা যাচ্ছে না। কোনো NID বা selfie আপলোড করা হয়নি।"
+        })
+    raise HTTPException(status_code=503, detail={
+        "code": "KYC_ADAPTER_NOT_IMPLEMENTED",
+        "message": "Provider credentials configured হলেও provider-specific adapter, security review ও sandbox test সম্পন্ন না হওয়া পর্যন্ত KYC চালু করা যাবে না।"
+    })
+
