@@ -265,6 +265,10 @@ class PinRegisterRequest(BaseModel):
 class PinLoginRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     pin: str = Field(pattern=r"^[0-9]{5}$")
+class PinMigrateRequest(BaseModel):
+    phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
+    password: str = Field(min_length=1, max_length=128)
+    pin: str = Field(pattern=r"^[0-9]{5}$")
 
 class RegisterRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
@@ -395,6 +399,36 @@ def pin_register(payload: PinRegisterRequest, db: Session = Depends(get_db)):
     db.add(user)
     db.commit()
     db.refresh(user)
+    return AuthOut(access_token=issue_token(user.id), user=user)
+
+
+@app.post("/api/v1/auth/pin/migrate", response_model=AuthOut)
+def pin_migrate(payload: PinMigrateRequest, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.phone == payload.phone))
+    generic_error = "মোবাইল নম্বর অথবা পাসওয়ার্ড সঠিক নয়।"
+    if user is None:
+        raise HTTPException(status_code=401, detail=generic_error)
+    now = datetime.now(timezone.utc)
+    locked_until = user.pin_locked_until
+    if locked_until is not None:
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(status_code=429, detail="অনেকবার ভুল তথ্য দেওয়া হয়েছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।")
+        user.pin_locked_until = None
+        user.pin_failed_attempts = 0
+    if user.pin_hash:
+        raise HTTPException(status_code=409, detail="এই অ্যাকাউন্টে PIN আগে থেকেই সেট করা আছে। PIN দিয়ে লগইন করুন।")
+    if not password_hasher.verify(payload.password, user.password_hash):
+        user.pin_failed_attempts = (user.pin_failed_attempts or 0) + 1
+        if user.pin_failed_attempts >= 5:
+            user.pin_locked_until = now + timedelta(minutes=15)
+        db.commit()
+        raise HTTPException(status_code=401, detail=generic_error)
+    user.pin_hash = password_hasher.hash(payload.pin)
+    user.pin_failed_attempts = 0
+    user.pin_locked_until = None
+    db.commit()
     return AuthOut(access_token=issue_token(user.id), user=user)
 
 
