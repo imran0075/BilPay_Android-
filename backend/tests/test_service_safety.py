@@ -15,9 +15,9 @@ def register(client):
     phone = "018" + str(uuid4().int % 100_000_000).zfill(8)
     response = client.post(
         "/api/v1/auth/register",
-        json={"phone": phone, "password": "test-password-123", "full_name": "Safety Test",
+        json={"phone": phone, "password": "12345", "full_name": "Safety Test",
               "nid_number": str(uuid4().int % 10_000_000_000).zfill(10),
-              "transaction_pin": "12345", "nid_consent": True},
+              "nid_consent": True},
     )
     assert response.status_code == 200
     return response.json()["access_token"]
@@ -73,9 +73,9 @@ def test_admin_can_only_change_catalogue_visibility(monkeypatch):
     with TestClient(api.app) as client:
         registered = client.post(
             "/api/v1/auth/register",
-            json={"phone": phone, "password": "test-password-123", "full_name": "Admin Safety",
+            json={"phone": phone, "password": "12345", "full_name": "Admin Safety",
                   "nid_number": str(uuid4().int % 10_000_000_000).zfill(10),
-                  "transaction_pin": "12345", "nid_consent": True},
+                  "nid_consent": True},
         )
         assert registered.status_code == 200
         headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
