@@ -515,6 +515,9 @@ def send_password_reset_sms(phone: str, otp: str) -> bool:
 
 @app.post("/api/v1/auth/forgot-password")
 def forgot_password(payload: PasswordResetRequest, db: Session = Depends(get_db)):
+    # Do not reveal whether a phone is registered when the SMS provider is not configured.
+    if not os.getenv("BULKSMSDHAKA_API_KEY", "").strip():
+        raise HTTPException(status_code=503, detail="SMS OTP সেবা এখনো কনফিগার করা হয়নি।")
     # Always return the same response for registered and unregistered phone numbers.
     generic = {"ok": True, "message": "নম্বরটি নিবন্ধিত থাকলে OTP পাঠানো হয়েছে।"}
     now = datetime.now(timezone.utc)
