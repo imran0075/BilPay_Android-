@@ -21,8 +21,8 @@ def register(client):
     nid = str(uuid4().int % 10_000_000_000).zfill(10)
     response = client.post(
         "/api/v1/auth/register",
-        json={"phone": phone, "password": "test-password-123", "full_name": "Test User",
-              "nid_number": nid, "transaction_pin": "12345", "nid_consent": True},
+        json={"phone": phone, "password": "12345", "full_name": "Test User",
+              "nid_number": nid, "nid_consent": True},
     )
     assert response.status_code == 200
     return response.json()["access_token"], phone
@@ -130,11 +130,10 @@ def test_registration_response_never_exposes_password_or_password_hash():
             "/api/v1/auth/register",
             json={
                 "phone": "017" + str(uuid4().int % 100_000_000).zfill(8),
-                "password": "test-password-123",
+                "password": "12345",
                 "full_name": "Privacy Test",
                 "nid_number": str(uuid4().int % 10_000_000_000).zfill(10),
-                "transaction_pin": "12345",
-                "nid_consent": True,
+                  "nid_consent": True,
             },
         )
 
@@ -179,18 +178,18 @@ def test_password_change_requires_correct_current_password():
         wrong = client.post(
             "/api/v1/auth/change-password",
             headers=headers,
-            json={"current_password": "wrong-password", "new_password": "new-secure-password-456"},
+            json={"current_password": "00000", "new_password": "54321"},
         )
         assert wrong.status_code == 400
         changed = client.post(
             "/api/v1/auth/change-password",
             headers=headers,
-            json={"current_password": "test-password-123", "new_password": "new-secure-password-456"},
+            json={"current_password": "12345", "new_password": "54321"},
         )
         assert changed.status_code == 200
         login = client.post(
             "/api/v1/auth/login",
             json={"phone": headers["Authorization"] and client.get("/api/v1/auth/me", headers=headers).json()["phone"],
-                  "password": "new-secure-password-456"},
+                  "password": "54321"},
         )
         assert login.status_code == 200
