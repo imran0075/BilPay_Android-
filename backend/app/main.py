@@ -32,6 +32,13 @@ class User(Base):
     phone: Mapped[str] = mapped_column(String(11), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(80), default="")
+    nid_ciphertext: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    nid_digest: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    transaction_pin_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    verification_status: Mapped[str] = mapped_column(String(20), default="PENDING")
+    verification_reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_reviewer_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    verification_note: Mapped[str] = mapped_column(String(250), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -116,6 +123,32 @@ def get_db():
         db.close()
 
 password_hasher = PasswordHash.recommended()
+
+def _secret_bytes(name: str) -> bytes:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        raise RuntimeError(f"{name} must be configured")
+    try:
+        decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    except Exception as exc:
+        raise RuntimeError(f"{name} must be URL-safe base64") from exc
+    if len(decoded) != 32:
+        raise RuntimeError(f"{name} must decode to exactly 32 bytes")
+    return decoded
+
+def encrypt_nid(nid: str) -> str:
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(_secret_bytes("BPAY_NID_ENCRYPTION_KEY")).encrypt(nonce, nid.encode("utf-8"), None)
+    return base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
+
+def decrypt_nid(value: str) -> str:
+    raw = base64.urlsafe_b64decode(value.encode("ascii"))
+    return AESGCM(_secret_bytes("BPAY_NID_ENCRYPTION_KEY")).decrypt(raw[:12], raw[12:], None).decode("utf-8")
+
+def nid_digest(nid: str) -> str:
+    key = _secret_bytes("BPAY_NID_HASH_KEY")
+    return hmac.new(key, nid.encode("utf-8"), hashlib.sha256).hexdigest()
+
 def jwt_secret():
     secret = os.getenv("BILPAY_JWT_SECRET", "")
     if len(secret) < 32:
@@ -158,6 +191,16 @@ def record_admin_action(db: Session, admin: User, action: str, target: str = "",
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # Additive migration for existing PostgreSQL installations.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS nid_ciphertext VARCHAR(512)")
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS nid_digest VARCHAR(64)")
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS transaction_pin_hash VARCHAR(255)")
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20) NOT NULL DEFAULT 'PENDING'")
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_reviewed_at TIMESTAMPTZ")
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_reviewer_id INTEGER")
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_note VARCHAR(250) NOT NULL DEFAULT ''")
+        conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_nid_digest ON users (nid_digest)")
     with SessionLocal() as db:
         # Retire all legacy demo balances. They were never real customer funds.
         db.query(Wallet).filter(Wallet.mode != "LIVE").update(
@@ -191,7 +234,11 @@ PROVIDERS = [{"id":x,"name":n,"status":"awaiting_merchant_api"} for x,n in [("bk
 class RegisterRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     password: str = Field(min_length=10, max_length=128)
-    full_name: str = Field(default="", max_length=80)
+    full_name: str = Field(min_length=2, max_length=80)
+    nid_number: str = Field(pattern=r"^(?:[0-9]{10}|[0-9]{13}|[0-9]{17})$")
+    transaction_pin: str = Field(pattern=r"^[0-9]{5}$")
+    nid_consent: bool
+
 class LoginRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     password: str = Field(min_length=1, max_length=128)
@@ -199,6 +246,7 @@ class UserOut(BaseModel):
     id: int
     phone: str
     full_name: str
+    verification_status: str
     model_config = ConfigDict(from_attributes=True)
 class AuthOut(BaseModel):
     access_token: str
@@ -223,6 +271,11 @@ class SandboxGrantRequest(BaseModel):
 class SandboxTransferRequest(BaseModel):
     recipient_phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     amount: Decimal = Field(gt=0, le=Decimal("10000"), max_digits=7, decimal_places=2)
+    transaction_pin: str = Field(pattern=r"^[0-9]{5}$")
+
+class NIDReviewRequest(BaseModel):
+    decision: Literal["APPROVED", "REJECTED"]
+    note: str = Field(default="", max_length=250)
 
 def sandbox_enabled():
     if os.getenv("BILPAY_SANDBOX_LEDGER_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
@@ -251,9 +304,21 @@ def providers():
 
 @app.post("/api/v1/auth/register", response_model=AuthOut)
 def register(payload:RegisterRequest, db:Session=Depends(get_db)):
+    if not payload.nid_consent:
+        raise HTTPException(status_code=400, detail="NID তথ্য যাচাইয়ের সম্মতি প্রয়োজন।")
     if db.scalar(select(User).where(User.phone==payload.phone)):
         raise HTTPException(status_code=409,detail="এই মোবাইল নম্বর দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
-    user=User(phone=payload.phone,password_hash=password_hasher.hash(payload.password),full_name=payload.full_name.strip())
+    try:
+        digest = nid_digest(payload.nid_number)
+        encrypted = encrypt_nid(payload.nid_number)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="NID নিরাপত্তা কনফিগারেশন সম্পন্ন হয়নি; নিবন্ধন সাময়িক বন্ধ।") from exc
+    if db.scalar(select(User).where(User.nid_digest==digest)):
+        raise HTTPException(status_code=409, detail="এই NID দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
+    user=User(phone=payload.phone,password_hash=password_hasher.hash(payload.password),
+              full_name=payload.full_name.strip(), nid_ciphertext=encrypted, nid_digest=digest,
+              transaction_pin_hash=password_hasher.hash(payload.transaction_pin),
+              verification_status="PENDING")
     db.add(user); db.commit(); db.refresh(user)
     return AuthOut(access_token=issue_token(user.id),user=user)
 
@@ -332,6 +397,10 @@ def sandbox_grant(payload: SandboxGrantRequest, admin: User = Depends(admin_user
 def sandbox_internal_transfer(payload: SandboxTransferRequest, idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=100),
                               user: User = Depends(current_user), db: Session = Depends(get_db)):
     sandbox_enabled()
+    if not user.transaction_pin_hash or not password_hasher.verify(payload.transaction_pin, user.transaction_pin_hash):
+        raise HTTPException(status_code=401, detail="Transaction PIN সঠিক নয়।")
+    if user.verification_status != "APPROVED":
+        raise HTTPException(status_code=403, detail="NID যাচাই সম্পন্ন না হওয়া পর্যন্ত Send Money ব্যবহার করা যাবে না।")
     recipient = db.scalar(select(User).where(User.phone == payload.recipient_phone))
     if recipient is None:
         raise HTTPException(status_code=404, detail="প্রাপকের BilPay অ্যাকাউন্ট পাওয়া যায়নি।")
@@ -457,6 +526,39 @@ def admin_users(admin: User = Depends(admin_user), db: Session = Depends(get_db)
     rows = db.scalars(select(User).order_by(User.created_at.desc()).limit(limit)).all()
     record_admin_action(db, admin, "view_users", "users", f"Viewed up to {limit} users")
     return {"items": [{"id": u.id, "phone": u.phone, "full_name": u.full_name, "created_at": u.created_at.isoformat()} for u in rows]}
+
+@app.get("/api/v1/admin/nid/pending")
+def admin_pending_nid(admin: User = Depends(admin_user), db: Session = Depends(get_db), limit: int = 50):
+    limit = max(1, min(limit, 100))
+    rows = db.scalars(select(User).where(User.verification_status == "PENDING").order_by(User.created_at.asc()).limit(limit)).all()
+    items = []
+    for item in rows:
+        try:
+            nid_value = decrypt_nid(item.nid_ciphertext) if item.nid_ciphertext else ""
+        except Exception:
+            nid_value = ""
+        items.append({"user_id": item.id, "phone": item.phone, "full_name": item.full_name,
+                      "nid_number": nid_value, "verification_status": item.verification_status,
+                      "created_at": item.created_at.isoformat()})
+    record_admin_action(db, admin, "view_pending_nid", "nid", f"Viewed {len(items)} pending NID submissions")
+    return {"items": items, "manual_review_only": True}
+
+@app.post("/api/v1/admin/nid/{user_id}/review")
+def admin_review_nid(user_id: int, payload: NIDReviewRequest, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="অ্যাকাউন্ট পাওয়া যায়নি।")
+    if target.verification_status != "PENDING":
+        raise HTTPException(status_code=409, detail="এই NID আবেদনটি আগে পর্যালোচনা করা হয়েছে।")
+    target.verification_status = payload.decision
+    target.verification_reviewed_at = datetime.now(timezone.utc)
+    target.verification_reviewer_id = admin.id
+    target.verification_note = payload.note.strip()
+    db.add(AdminAuditLog(admin_user_id=admin.id, action="nid_" + payload.decision.lower(),
+                         target=str(target.id), details="Manual NID review; note=" + payload.note.strip()[:180]))
+    db.commit()
+    return {"user_id": target.id, "verification_status": target.verification_status,
+            "reviewed_at": target.verification_reviewed_at.isoformat(), "manual_review_only": True}
 
 @app.get("/api/v1/admin/transactions")
 def admin_transactions(admin: User = Depends(admin_user), db: Session = Depends(get_db), limit: int = 50):
