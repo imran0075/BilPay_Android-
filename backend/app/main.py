@@ -241,15 +241,14 @@ PROVIDERS = [{"id":x,"name":n,"status":"awaiting_merchant_api"} for x,n in [("bk
 
 class RegisterRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(pattern=r"^[0-9]{5}$")
     full_name: str = Field(min_length=2, max_length=80)
     nid_number: str = Field(pattern=r"^(?:[0-9]{10}|[0-9]{13}|[0-9]{17})$")
-    transaction_pin: str = Field(pattern=r"^[0-9]{5}$")
     nid_consent: bool
 
 class LoginRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
-    password: str = Field(min_length=1, max_length=128)
+    password: str = Field(pattern=r"^[0-9]{5}$")
 class UserOut(BaseModel):
     id: int
     phone: str
@@ -263,8 +262,8 @@ class AuthOut(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=80)
 class PasswordChangeRequest(BaseModel):
-    current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=10, max_length=128)
+    current_password: str = Field(pattern=r"^[0-9]{5}$")
+    new_password: str = Field(pattern=r"^[0-9]{5}$")
 class PaymentIntentRequest(BaseModel):
     service_id: str = Field(min_length=2, max_length=40)
     provider_id: str = Field(min_length=2, max_length=30)
@@ -279,7 +278,7 @@ class SandboxGrantRequest(BaseModel):
 class SandboxTransferRequest(BaseModel):
     recipient_phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     amount: Decimal = Field(gt=0, le=Decimal("10000"), max_digits=7, decimal_places=2)
-    transaction_pin: str = Field(pattern=r"^[0-9]{5}$")
+    password: str = Field(pattern=r"^[0-9]{5}$")
 
 class NIDReviewRequest(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
@@ -325,7 +324,6 @@ def register(payload:RegisterRequest, db:Session=Depends(get_db)):
         raise HTTPException(status_code=409, detail="এই NID দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
     user=User(phone=payload.phone,password_hash=password_hasher.hash(payload.password),
               full_name=payload.full_name.strip(), nid_ciphertext=encrypted, nid_digest=digest,
-              transaction_pin_hash=password_hasher.hash(payload.transaction_pin),
               verification_status="PENDING")
     db.add(user); db.commit(); db.refresh(user)
     return AuthOut(access_token=issue_token(user.id),user=user)
@@ -405,8 +403,8 @@ def sandbox_grant(payload: SandboxGrantRequest, admin: User = Depends(admin_user
 def sandbox_internal_transfer(payload: SandboxTransferRequest, idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=100),
                               user: User = Depends(current_user), db: Session = Depends(get_db)):
     sandbox_enabled()
-    if not user.transaction_pin_hash or not password_hasher.verify(payload.transaction_pin, user.transaction_pin_hash):
-        raise HTTPException(status_code=401, detail="Transaction PIN সঠিক নয়।")
+    if not password_hasher.verify(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="পাসওয়ার্ড সঠিক নয়।")
     if user.verification_status != "APPROVED":
         raise HTTPException(status_code=403, detail="NID যাচাই সম্পন্ন না হওয়া পর্যন্ত Send Money ব্যবহার করা যাবে না।")
     recipient = db.scalar(select(User).where(User.phone == payload.recipient_phone))
