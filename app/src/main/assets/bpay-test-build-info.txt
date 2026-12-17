@@ -1,0 +1,3 @@
+BPay Test build variant
+Source baseline: version 1.3.4
+Application ID: com.bpay.test
