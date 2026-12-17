@@ -18,7 +18,7 @@ def register(client):
     phone = "017" + str(uuid4().int % 100_000_000).zfill(8)
     response = client.post(
         "/api/v1/auth/register",
-        json={"phone": phone, "password": "test-password-123", "full_name": "Test User"},
+        json={"phone": phone, "password": "test-password-123", "full_name": "Test User", "terms_accepted": True},
     )
     assert response.status_code == 200
     return response.json()["access_token"], phone
@@ -128,6 +128,7 @@ def test_registration_response_never_exposes_password_or_password_hash():
                 "phone": "017" + str(uuid4().int % 100_000_000).zfill(8),
                 "password": "test-password-123",
                 "full_name": "Privacy Test",
+                "terms_accepted": True,
             },
         )
 
