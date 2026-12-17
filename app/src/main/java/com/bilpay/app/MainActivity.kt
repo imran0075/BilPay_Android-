@@ -366,7 +366,13 @@ class MainActivity : Activity() {
                     val user = JSONObject(body)
                     profileName = user.optString("full_name").ifBlank { "নাম দেওয়া হয়নি" }
                     profilePhone = user.optString("phone")
-                    message = "নাম: $profileName\\nমোবাইল: $profilePhone\\nঅ্যাকাউন্ট ID: " + user.optInt("id") + "\\n\\nতথ্য সরাসরি BPay সার্ভার থেকে এসেছে।\\nওয়ালেট ও আর্থিক লেনদেনের সুবিধা বাস্তব লেজার ও অনুমোদিত অংশীদার API যুক্ত হওয়ার পর চালু হবে."
+                    val verification = user.optString("verification_status", "PENDING")
+                    val verificationLabel = when (verification) {
+                        "APPROVED" -> "অনুমোদিত"
+                        "REJECTED" -> "প্রত্যাখ্যাত"
+                        else -> "অ্যাডমিন যাচাইয়ের অপেক্ষায়"
+                    }
+                    message = "নাম: $profileName\\nমোবাইল: $profilePhone\\nNID যাচাই: $verificationLabel\\nঅ্যাকাউন্ট ID: " + user.optInt("id") + "\\n\\nতথ্য সরাসরি BPay সার্ভার থেকে এসেছে।\\nবাস্তব আর্থিক লেনদেন অনুমোদিত পেমেন্ট সংযোগের পর চালু হবে."
                 } else if (code == 401) {
                     sessionExpired = true
                     title = "আবার লগইন করুন"
