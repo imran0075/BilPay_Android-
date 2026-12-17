@@ -12,7 +12,7 @@ import app.main as api
 def register(client, prefix="017"):
     phone = prefix + str(uuid4().int % 100_000_000).zfill(8)
     response = client.post("/api/v1/auth/register", json={
-        "phone": phone, "password": "test-password-123", "full_name": "Sandbox User"
+        "phone": phone, "password": "test-password-123", "full_name": "Sandbox User", "terms_accepted": True
     })
     assert response.status_code == 200
     return phone, {"Authorization": f"Bearer {response.json()['access_token']}"}
