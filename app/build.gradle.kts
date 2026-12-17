@@ -28,10 +28,10 @@ android {
     buildFeatures { buildConfig = true }
 
     defaultConfig {
-        applicationId = "com.bilpay.mobile"
+        applicationId = "com.bpay.test"
         minSdk = 23
         targetSdk = 35
-        versionCode = 17
+        versionCode = 18
         versionName = "1.3.4"
         val configuredApiUrl = (project.findProperty("BILPAY_API_BASE_URL") as String?)?.trim()
         val apiBaseUrl = configuredApiUrl?.takeIf { it.isNotEmpty() } ?: "https://bilpay-api-5b57.onrender.com"
@@ -40,8 +40,8 @@ android {
 
     buildTypes {
         getByName("debug") {
-            // Keep the staging app separate from the production installation.
-            applicationIdSuffix = ".staging"
+            // Keep the test app's debug build separate from its installable release build.
+            applicationIdSuffix = ".debug"
             buildConfigField("String", "API_BASE_URL", "\"https://bilpay-sandbox-api-v2.onrender.com\"")
         }
         getByName("release") {
