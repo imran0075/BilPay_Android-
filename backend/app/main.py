@@ -852,6 +852,10 @@ def sandbox_grant(payload: SandboxGrantRequest, admin: User = Depends(admin_user
 def sandbox_internal_transfer(payload: SandboxTransferRequest, idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=100),
                               user: User = Depends(current_user), db: Session = Depends(get_db)):
     sandbox_enabled()
+    if not password_hasher.verify(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="পাসওয়ার্ড সঠিক নয়।")
+    if user.verification_status != "APPROVED":
+        raise HTTPException(status_code=403, detail="NID যাচাই সম্পন্ন না হওয়া পর্যন্ত Send Money ব্যবহার করা যাবে না।")
     recipient = db.scalar(select(User).where(User.phone == payload.recipient_phone))
     if recipient is None:
         raise HTTPException(status_code=404, detail="প্রাপকের BilPay অ্যাকাউন্ট পাওয়া যায়নি।")
