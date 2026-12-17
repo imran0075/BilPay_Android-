@@ -52,7 +52,7 @@ def test_free_internal_sandbox_transfer_and_idempotency(monkeypatch):
         assert grant.json()["real_money"] is False
         assert grant.json()["redeemable"] is False
 
-        transfer_payload = {"recipient_phone": recipient_phone, "amount": "500.00"}
+        transfer_payload = {"recipient_phone": recipient_phone, "amount": "500.00", "password": "12345"}
         headers = {**sender_headers, "Idempotency-Key": "sandbox-transfer-unique-001"}
         sent = client.post("/api/v1/sandbox/transfers/internal", headers=headers, json=transfer_payload)
         replay = client.post("/api/v1/sandbox/transfers/internal", headers=headers, json=transfer_payload)
@@ -87,6 +87,6 @@ def test_sandbox_transfer_rejects_insufficient_funds_and_non_admin_grant(monkeyp
                              json={"user_phone": sender_phone, "amount": "10.00"})
         transfer = client.post("/api/v1/sandbox/transfers/internal",
                                headers={**sender_headers, "Idempotency-Key":"sandbox-insufficient-001"},
-                               json={"recipient_phone":recipient_phone,"amount":"1.00","transaction_pin":"12345"})
+                               json={"recipient_phone":recipient_phone,"amount":"1.00","password":"12345"})
     assert denied.status_code == 403
     assert transfer.status_code == 400
