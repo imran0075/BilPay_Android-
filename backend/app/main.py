@@ -542,7 +542,8 @@ def forgot_password(payload: PasswordResetRequest, db: Session = Depends(get_db)
     db.add(challenge)
     db.commit()
     if not send_password_reset_sms(payload.phone, otp):
-        db.delete(challenge)
+        # Keep a consumed audit row so failed gateway attempts are still rate-limited.
+        challenge.consumed_at = now
         db.commit()
         raise HTTPException(status_code=502, detail="OTP পাঠানো যায়নি। SMS Gateway-এর ব্যালেন্স ও সেটিংস যাচাই করুন।")
     return generic
