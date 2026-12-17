@@ -449,6 +449,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAuthForm(register: Boolean) {
+        if (register) { pickedNidFront = null; pickedNidBack = null }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
