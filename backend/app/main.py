@@ -185,15 +185,25 @@ def record_admin_action(db: Session, admin: User, action: str, target: str = "",
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
-    # Additive migration for existing PostgreSQL installations.
+    # Additive migration for existing databases; SQLite and PostgreSQL use different ALTER syntax.
     with engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS nid_ciphertext VARCHAR(512)")
-        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS nid_digest VARCHAR(64)")
-        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS transaction_pin_hash VARCHAR(255)")
-        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20) NOT NULL DEFAULT 'PENDING'")
-        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_reviewed_at TIMESTAMPTZ")
-        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_reviewer_id INTEGER")
-        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_note VARCHAR(250) NOT NULL DEFAULT ''")
+        columns = [
+            ("nid_ciphertext", "VARCHAR(512)"),
+            ("nid_digest", "VARCHAR(64)"),
+            ("transaction_pin_hash", "VARCHAR(255)"),
+            ("verification_status", "VARCHAR(20) NOT NULL DEFAULT 'PENDING'"),
+            ("verification_reviewed_at", "TIMESTAMP WITH TIME ZONE"),
+            ("verification_reviewer_id", "INTEGER"),
+            ("verification_note", "VARCHAR(250) NOT NULL DEFAULT ''"),
+        ]
+        if engine.dialect.name == "sqlite":
+            existing_columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)").fetchall()}
+            for column_name, column_type in columns:
+                if column_name not in existing_columns:
+                    conn.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {column_name} {column_type}")
+        else:
+            for column_name, column_type in columns:
+                conn.exec_driver_sql(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {column_name} {column_type}")
         conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_nid_digest ON users (nid_digest)")
     with SessionLocal() as db:
         # Retire all legacy demo balances. They were never real customer funds.
