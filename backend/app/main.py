@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from pwdlib import PasswordHash
-from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean
+from sqlalchemy import create_engine, select, String, Integer, Numeric, DateTime, ForeignKey, func, Boolean, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
 
@@ -33,6 +33,8 @@ class User(Base):
     phone: Mapped[str] = mapped_column(String(11), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(80), default="")
+    terms_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    terms_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -194,6 +196,10 @@ def record_admin_action(db: Session, admin: User, action: str, target: str = "",
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # Add registration-consent columns safely for databases created by earlier app versions.
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted BOOLEAN NOT NULL DEFAULT FALSE"))
+        connection.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ"))
     with SessionLocal() as db:
         # Retire all legacy demo balances. They were never real customer funds.
         db.query(Wallet).filter(Wallet.mode != "LIVE").update(
@@ -227,7 +233,8 @@ PROVIDERS = [{"id":x,"name":n,"status":"awaiting_merchant_api"} for x,n in [("bk
 class RegisterRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     password: str = Field(min_length=10, max_length=128)
-    full_name: str = Field(default="", max_length=80)
+    full_name: str = Field(min_length=2, max_length=80)
+    terms_accepted: bool = False
 class LoginRequest(BaseModel):
     phone: str = Field(pattern=r"^01[3-9][0-9]{8}$")
     password: str = Field(min_length=1, max_length=128)
@@ -332,9 +339,20 @@ def providers():
 
 @app.post("/api/v1/auth/register", response_model=AuthOut)
 def register(payload:RegisterRequest, db:Session=Depends(get_db)):
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(status_code=422, detail="আপনার পূর্ণ নাম লিখুন।")
+    if not payload.terms_accepted:
+        raise HTTPException(status_code=400, detail="অ্যাকাউন্ট খুলতে শর্তাবলি ও গোপনীয়তা নীতিতে সম্মতি দিতে হবে।")
     if db.scalar(select(User).where(User.phone==payload.phone)):
         raise HTTPException(status_code=409,detail="এই মোবাইল নম্বর দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে।")
-    user=User(phone=payload.phone,password_hash=password_hasher.hash(payload.password),full_name=payload.full_name.strip())
+    user=User(
+        phone=payload.phone,
+        password_hash=password_hasher.hash(payload.password),
+        full_name=full_name,
+        terms_accepted=True,
+        terms_accepted_at=datetime.now(timezone.utc)
+    )
     db.add(user); db.commit(); db.refresh(user)
     return AuthOut(access_token=issue_token(user.id),user=user)
 
