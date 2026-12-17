@@ -521,6 +521,9 @@ class MainActivity : Activity() {
             .setView(form)
             .setNegativeButton("বাতিল", null)
             .setPositiveButton(if (register) "অ্যাকাউন্ট তৈরি" else "লগইন", null)
+            .apply {
+                if (!register) setNeutralButton("পুরোনো অ্যাকাউন্ট: PIN সেট") { _, _ -> showLegacyPinMigration() }
+            }
             .create().also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -605,6 +608,102 @@ class MainActivity : Activity() {
                                 showInfo(if (ok) "সফল" else "অ্যাকাউন্ট সমস্যা", message)
                             }
                         }.start()
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun showLegacyPinMigration() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val phone = EditText(this).apply {
+            hint = "পুরোনো অ্যাকাউন্টের মোবাইল নম্বর"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            setSingleLine(true)
+        }
+        val password = EditText(this).apply {
+            hint = "বর্তমান পাসওয়ার্ড"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine(true)
+        }
+        val pin = EditText(this).apply {
+            hint = "নতুন ৫ সংখ্যার PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
+            setSingleLine(true)
+        }
+        val confirm = EditText(this).apply {
+            hint = "নতুন PIN আবার লিখুন"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5))
+            setSingleLine(true)
+        }
+        form.addView(phone); form.addView(password); form.addView(pin); form.addView(confirm)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("পুরোনো BPay অ্যাকাউন্ট")
+            .setMessage("বর্তমান পাসওয়ার্ড যাচাই করে নতুন PIN সেট হবে। আপনার পুরোনো পাসওয়ার্ড পরিবর্তন হবে না।")
+            .setView(form)
+            .setNegativeButton("বাতিল", null)
+            .setPositiveButton("PIN সেট করুন", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val mobile = normalizeBdPhone(phone.text.toString())
+                        val oldPassword = password.text.toString()
+                        val newPin = pin.text.toString()
+                        if (!mobile.matches(Regex("^01[3-9][0-9]{8}$")) || oldPassword.isBlank() ||
+                            !newPin.matches(Regex("^[0-9]{5}$")) || newPin != confirm.text.toString()) {
+                            showInfo("তথ্য যাচাই করুন", "সঠিক মোবাইল নম্বর, বর্তমান পাসওয়ার্ড এবং মিল থাকা ৫ সংখ্যার PIN দিন।")
+                            return@setOnClickListener
+                        }
+                        val progress = android.app.ProgressDialog(this).apply {
+                            setMessage("পুরোনো অ্যাকাউন্ট যাচাই হচ্ছে…")
+                            setCancelable(false)
+                            show()
+                        }
+                        Thread {
+                            var ok = false
+                            var message = "সার্ভারের সঙ্গে যোগাযোগ করা যায়নি।"
+                            try {
+                                val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + "/api/v1/auth/pin/migrate").openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "POST"
+                                    connectTimeout = 30000
+                                    readTimeout = 30000
+                                    doOutput = true
+                                    setRequestProperty("Content-Type", "application/json")
+                                }
+                                val body = JSONObject().put("phone", mobile).put("password", oldPassword).put("pin", newPin).toString()
+                                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                                val code = connection.responseCode
+                                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                                val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                connection.disconnect()
+                                val json = JSONObject(response)
+                                if (code in 200..299 && json.has("access_token")) {
+                                    securePrefs().edit().putString("access_token", json.getString("access_token"))
+                                        .putString("account_phone", mobile).apply()
+                                    ok = true
+                                    message = "পুরোনো অ্যাকাউন্টে PIN সেট হয়েছে। এখন থেকে PIN দিয়ে লগইন করতে পারবেন।"
+                                } else {
+                                    val detail = json.opt("detail")
+                                    message = if (detail is String) detail else "অনুরোধটি সম্পন্ন হয়নি (HTTP $code)।"
+                                }
+                            } catch (e: Exception) {
+                                message = "সমস্যা হয়েছে: " + (e.localizedMessage ?: "অজানা ত্রুটি")
+                            }
+                            runOnUiThread {
+                                progress.dismiss()
+                                if (ok) { resetHomeBalance(); recreate() }
+                                showInfo(if (ok) "সফল" else "PIN সেট হয়নি", message)
+                            }
+                        }.start()
+                        dialog.dismiss()
                     }
                 }
                 dialog.show()
