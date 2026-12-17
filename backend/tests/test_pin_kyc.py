@@ -36,6 +36,43 @@ def test_pin_registration_and_login():
     assert "password_hash" not in login.json()
 
 
+def test_legacy_account_can_set_pin_without_changing_old_password():
+    with TestClient(api.app) as client:
+        phone = new_phone()
+        created = client.post("/api/v1/auth/register", json={
+            "phone": phone, "password": "legacy-password-123", "full_name": "Legacy BPay User",
+            "terms_accepted": True,
+        })
+        assert created.status_code == 200
+        migrated = client.post("/api/v1/auth/pin/migrate", json={
+            "phone": phone, "password": "legacy-password-123", "pin": "48261",
+        })
+        pin_login = client.post("/api/v1/auth/pin/login", json={"phone": phone, "pin": "48261"})
+        old_login = client.post("/api/v1/auth/login", json={"phone": phone, "password": "legacy-password-123"})
+    assert migrated.status_code == 200
+    assert pin_login.status_code == 200
+    assert old_login.status_code == 200
+
+
+def test_legacy_pin_migration_locks_after_five_wrong_passwords():
+    with TestClient(api.app) as client:
+        phone = new_phone()
+        created = client.post("/api/v1/auth/register", json={
+            "phone": phone, "password": "legacy-password-123", "full_name": "Legacy BPay User",
+            "terms_accepted": True,
+        })
+        assert created.status_code == 200
+        for _ in range(5):
+            wrong = client.post("/api/v1/auth/pin/migrate", json={
+                "phone": phone, "password": "wrong-password", "pin": "48261",
+            })
+        locked = client.post("/api/v1/auth/pin/migrate", json={
+            "phone": phone, "password": "legacy-password-123", "pin": "48261",
+        })
+    assert wrong.status_code == 401
+    assert locked.status_code == 429
+
+
 def test_pin_requires_exactly_five_digits():
     with TestClient(api.app) as client:
         response = client.post("/api/v1/auth/pin/register", json={
