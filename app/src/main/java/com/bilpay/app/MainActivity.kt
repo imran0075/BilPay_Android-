@@ -243,8 +243,11 @@ class MainActivity : Activity() {
                 lower.contains("ইন্টারনেট") || lower.contains("টিভি") || lower.contains("টেলিফোন") ||
                 lower.contains("শিক্ষা") || lower.contains("হাসপাতাল") || lower.contains("সরকারি") ||
                 lower.contains("অন্যান্য") || lower.contains("রিচার্জ") -> showBillForm(label)
-            lower.contains("অ্যাড মানি") || lower.contains("সেন্ড মানি") || lower.contains("ক্যাশ") ||
-                lower.contains("ট্রান্সফার") || lower.contains("qr") || lower.contains("bkash") ||
+            lower.contains("অ্যাড মানি") || lower.contains("add money") ||
+                lower.contains("সেন্ড মানি") || lower.contains("send money") ||
+                lower.contains("ক্যাশ") || lower.contains("cash-out") ||
+                lower.contains("ট্রান্সফার") || lower.contains("bank transfer") ||
+                lower.contains("qr") || lower.contains("bkash") ||
                 lower.contains("nagad") || lower.contains("rocket") || lower.contains("upay") ->
                 showInfo("সেবা চালুর অপেক্ষায়", "এই সেবার অনুমোদিত আর্থিক অংশীদার API ও চুক্তি এখনো যুক্ত হয়নি। তাই কোনো টাকা গ্রহণ, পাঠানো বা ব্যালেন্স দেখানো হচ্ছে না। API যুক্ত হলে সরাসরি বাস্তব সেবা চালু করা হবে।")
             else -> showInfo("সেবা প্রস্তুত হচ্ছে", "এই সুবিধাটি বাস্তবভাবে চালুর জন্য প্রয়োজনীয় সার্ভার বা সেবাদাতা সংযোগ এখনো সম্পন্ন হয়নি।")
