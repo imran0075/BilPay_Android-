@@ -352,6 +352,12 @@ def root():
 @app.get("/health")
 def health():
     return {"ok":True,"service":"bilpay-api"}
+
+@app.get("/api/v1/auth/otp-status")
+def otp_status():
+    # Safe diagnostic: expose configuration presence only, never the secret value.
+    configured = bool(os.getenv("BULKSMSDHAKA_API_KEY", "").strip())
+    return {"provider": "bulk-sms-dhaka", "api_key_configured": configured}
 @app.get("/api/v1/status")
 def status():
     return {"name":"BilPay","api_version":app.version,"status":"operational","account_registration_enabled":True,"wallet_enabled":False,"live_transactions_enabled":False,"database_enabled":True,"provider_integrations":{p["id"]:p["status"] for p in PROVIDERS},"message":"অ্যাকাউন্ট সেবা চালু আছে। বাস্তব ওয়ালেট ও পেমেন্ট চালুর আগে অনুমোদিত লেজার এবং পার্টনার API সংযোগ প্রয়োজন।"}
